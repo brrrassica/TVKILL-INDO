@@ -92,4 +92,18 @@ class SettingsStateTest {
         assertEquals(SettingsState.MAX_DELAY_DIGITS, state.delayText.length)
         assertTrue(state.delayMillis <= SettingsState.MAX_DELAY_MILLIS)
     }
+
+    @Test
+    fun parseDelayMillisClampsRawPreference() {
+        assertEquals(SettingsState.MAX_DELAY_MILLIS, SettingsState.parseDelayMillis("9999"))
+        assertEquals(SettingsState.MIN_DELAY_MILLIS, SettingsState.parseDelayMillis("-5"))
+        assertEquals(150L, SettingsState.parseDelayMillis("150"))
+    }
+
+    @Test
+    fun parseDelayMillisDefaultsOnUnsetOrInvalid() {
+        assertEquals(SettingsState.DEFAULT_DELAY_MILLIS, SettingsState.parseDelayMillis(null))
+        assertEquals(SettingsState.DEFAULT_DELAY_MILLIS, SettingsState.parseDelayMillis(""))
+        assertEquals(SettingsState.DEFAULT_DELAY_MILLIS, SettingsState.parseDelayMillis("abc"))
+    }
 }

@@ -58,6 +58,7 @@ import tech.alatcerdas.tvkillindo.ui.brandlist.BrandTransmissionController
 import tech.alatcerdas.tvkillindo.ui.repetitive.RepetitiveScreen
 import tech.alatcerdas.tvkillindo.ui.repetitive.RepetitiveTransmissionController
 import tech.alatcerdas.tvkillindo.ui.settings.SettingsController
+import tech.alatcerdas.tvkillindo.ui.settings.SettingsState
 import tech.alatcerdas.tvkillindo.ui.settings.SettingsScreen
 import tech.alatcerdas.tvkillindo.ui.settings.SharedPreferencesSettingsStore
 import tech.alatcerdas.tvkillindo.ui.theme.TvkillIndoTheme
@@ -90,7 +91,7 @@ class ShellViewModel : ViewModel() {
 
     fun loadSettings(settings: Settings) {
         additionalPatterns = settings.additionalPatterns.value ?: false
-        delayMillis = settings.preferences.getString("delay", "0")?.toLongOrNull() ?: 0L
+        delayMillis = SettingsState.parseDelayMillis(settings.preferences.getString("delay", "0"))
         showMute = settings.preferences.getBoolean("show_mute", false)
     }
 
@@ -204,9 +205,9 @@ class ComposeShellActivity : ComponentActivity() {
 
 private enum class ShellTab(val route: String, val labelRes: Int, val iconRes: Int) {
     UNIVERSAL("universal", R.string.menu_universal_mode, R.drawable.ic_power_settings_new_black_48dp),
-    BRANDS("brands", R.string.menu_specific_devices, R.drawable.ic_settings_black_48dp),
+    BRANDS("brands", R.string.menu_specific_devices, R.drawable.ic_tv_black_48dp),
     REPETITIVE("repetitive", R.string.menu_repetitive_mode, R.drawable.ic_play_arrow_black_48dp),
-    SETTINGS("settings", R.string.menu_settings, R.drawable.ic_clear_black_48dp),
+    SETTINGS("settings", R.string.menu_settings, R.drawable.ic_settings_black_48dp),
 }
 
 /**

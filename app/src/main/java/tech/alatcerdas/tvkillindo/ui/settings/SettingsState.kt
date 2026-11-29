@@ -41,8 +41,7 @@ data class SettingsState(
 
     /** The parsed delay in milliseconds, or [DEFAULT_DELAY_MILLIS] if unset/invalid. */
     val delayMillis: Long
-        get() = delayText.toLongOrNull()?.coerceIn(MIN_DELAY_MILLIS, MAX_DELAY_MILLIS)
-            ?: DEFAULT_DELAY_MILLIS
+        get() = parseDelayMillis(delayText)
 
     /**
      * Returns a copy with the delay set from user input, normalized: only
@@ -64,5 +63,14 @@ data class SettingsState(
         /** Upstream caps the delay at 1000 ms via `android:maxLength`-style validation. */
         const val MAX_DELAY_MILLIS = 1000L
         const val MAX_DELAY_DIGITS = 4
+
+        /**
+         * Parses a raw `delay` preference into a clamped millisecond delay:
+         * [MIN_DELAY_MILLIS]..[MAX_DELAY_MILLIS], or [DEFAULT_DELAY_MILLIS] when
+         * unset/invalid. Shared by the Compose shell and the legacy transmission
+         * path so both honor the same cap.
+         */
+        fun parseDelayMillis(raw: String?): Long =
+            raw?.toLongOrNull()?.coerceIn(MIN_DELAY_MILLIS, MAX_DELAY_MILLIS) ?: DEFAULT_DELAY_MILLIS
     }
 }

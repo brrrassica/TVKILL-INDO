@@ -90,7 +90,10 @@ fun RepetitiveScreen(
     // RepetitiveState holds List<Brand>, which is not Bundle-storable; the
     // whole state is derivable from `brands`, so plain remember is correct
     // (issue #2).
-    var state by remember(brands) { mutableStateOf(RepetitiveState(brands = brands)) }
+    val allBrandsLabel = stringResource(R.string.allBrands)
+    var state by remember(brands, allBrandsLabel) {
+        mutableStateOf(RepetitiveState(brands = brands, allBrandsLabel = allBrandsLabel))
+    }
     var running by remember { mutableStateOf(false) }
     var stopping by remember { mutableStateOf(false) }
     var additionalPatterns by rememberSaveable { mutableStateOf(additionalPatternsDefault) }

@@ -27,13 +27,15 @@ import tech.alatcerdas.tvkillindo.domain.Brand
  */
 data class RepetitiveState(
     val brands: List<Brand> = emptyList(),
+    /** Localized label for the synthetic "all brands" choice; injected by the screen. */
+    val allBrandsLabel: String,
     /** Index into `[allBrands] + brands`; 0 = all brands, else brands[index-1]. */
     val selectedPosition: Int = 0,
 ) {
 
     /** The brand choices offered by the screen, "All brands" first. */
     val choices: List<String>
-        get() = listOf(ALL_BRANDS_LABEL) + brands.map { it.displayName.uppercase() }
+        get() = listOf(allBrandsLabel) + brands.map { it.displayName.uppercase() }
 
     /** Whether the current selection covers at least one brand. */
     val hasSelection: Boolean
@@ -50,7 +52,4 @@ data class RepetitiveState(
         else -> emptyList()
     }
 
-    companion object {
-        const val ALL_BRANDS_LABEL = "ALL BRANDS"
-    }
 }

@@ -116,6 +116,7 @@ fun BrandListScreen(
 
             RegionFilterChips(
                 selected = region,
+                hasLocalIdBrands = brands.any { it.region == Brand.Region.LOCAL_ID },
                 onSelect = { region = it },
                 modifier = Modifier.padding(horizontal = 16.dp),
             )
@@ -151,6 +152,7 @@ fun BrandListScreen(
 @Composable
 private fun RegionFilterChips(
     selected: RegionFilter,
+    hasLocalIdBrands: Boolean,
     onSelect: (RegionFilter) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -158,13 +160,16 @@ private fun RegionFilterChips(
         modifier = modifier,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        RegionFilter.entries.forEach { filter ->
-            FilterChip(
-                selected = selected == filter,
-                onClick = { onSelect(filter) },
-                label = { Text(stringResource(filter.labelRes())) },
-            )
-        }
+        RegionFilter.entries
+            // Don't offer a "Local (ID)" filter until local brands are in the catalog.
+            .filter { it != RegionFilter.LOCAL_ID || hasLocalIdBrands }
+            .forEach { filter ->
+                FilterChip(
+                    selected = selected == filter,
+                    onClick = { onSelect(filter) },
+                    label = { Text(stringResource(filter.labelRes())) },
+                )
+            }
     }
 }
 

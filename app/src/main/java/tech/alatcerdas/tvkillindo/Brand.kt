@@ -18,6 +18,7 @@ package tech.alatcerdas.tvkillindo
 
 import android.content.Context
 import androidx.preference.PreferenceManager
+import tech.alatcerdas.tvkillindo.ui.settings.SettingsState
 
 class Brand(val designation: String, val patterns: Array<Pattern>, val mute: Pattern) {
     // this method transmits all of the brands off-patterns
@@ -40,11 +41,10 @@ class Brand(val designation: String, val patterns: Array<Pattern>, val mute: Pat
         // wait for a certain time to avoid a misinterpretation of the commands when they are sent successfully
         fun wait(c: Context) {
             val preferences = PreferenceManager.getDefaultSharedPreferences(c)
+            val delayMillis = SettingsState.parseDelayMillis(preferences.getString("delay", "0"))
             try {
-                Thread.sleep(java.lang.Long.parseLong(preferences.getString("delay", "0")!!))
+                Thread.sleep(delayMillis)
             } catch (e: InterruptedException) {
-                e.printStackTrace()
-            } catch (e: NumberFormatException) {
                 e.printStackTrace()
             }
         }

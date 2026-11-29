@@ -42,7 +42,7 @@ class RepetitiveStateTest {
 
     @Test
     fun defaultSelectionIsAllBrands() {
-        val state = RepetitiveState(brands = brands)
+        val state = RepetitiveState(brands = brands, allBrandsLabel = "ALL BRANDS")
 
         assertEquals(0, state.selectedPosition)
         assertEquals(brands, state.selectedBrands())
@@ -51,7 +51,7 @@ class RepetitiveStateTest {
 
     @Test
     fun choicesStartWithAllBrandsLabel() {
-        val state = RepetitiveState(brands = brands)
+        val state = RepetitiveState(brands = brands, allBrandsLabel = "ALL BRANDS")
 
         assertEquals("ALL BRANDS", state.choices.first())
         assertEquals(listOf("SAMSUNG", "SONY", "LG"), state.choices.drop(1))
@@ -59,7 +59,7 @@ class RepetitiveStateTest {
 
     @Test
     fun singleBrandSelectionSelectsExactlyThatBrand() {
-        val state = RepetitiveState(brands = brands, selectedPosition = 2)
+        val state = RepetitiveState(brands = brands, allBrandsLabel = "ALL BRANDS", selectedPosition = 2)
 
         assertEquals(listOf(brand("sony")), state.selectedBrands())
         assertTrue(state.hasSelection)
@@ -67,7 +67,7 @@ class RepetitiveStateTest {
 
     @Test
     fun outOfRangeSelectionYieldsNoBrands() {
-        val state = RepetitiveState(brands = brands, selectedPosition = 99)
+        val state = RepetitiveState(brands = brands, allBrandsLabel = "ALL BRANDS", selectedPosition = 99)
 
         assertTrue(state.selectedBrands().isEmpty())
         assertFalse(state.hasSelection)
@@ -75,7 +75,7 @@ class RepetitiveStateTest {
 
     @Test
     fun emptyCatalogYieldsNoBrands() {
-        val state = RepetitiveState()
+        val state = RepetitiveState(allBrandsLabel = "ALL BRANDS")
 
         assertTrue(state.selectedBrands().isEmpty())
         assertFalse(state.hasSelection)

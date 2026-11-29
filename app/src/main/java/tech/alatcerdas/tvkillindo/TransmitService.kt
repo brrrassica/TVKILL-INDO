@@ -311,6 +311,12 @@ class TransmitService : Service() {
             }
         } else if (request is TransmitServiceCancelRequest) {
             cancel()
+            // A cancel-only start has no send task to reach the stopSelf() in
+            // `finally`; stop now so onDestroy releases the wake lock.
+            if (pendingRequests == 0) {
+                status.value = null // nothing is running
+                stopSelf()
+            }
         } else {
             throw IllegalStateException()
         }
