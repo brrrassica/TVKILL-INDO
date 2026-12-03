@@ -25,16 +25,17 @@ class CatalogRepository : PatternRepository {
 
     /**
      * Universal mode interleaves the best pattern of each brand first, then
-     * (with "additional patterns" enabled) deeper per-brand patterns. Patterns
-     * are ordered per brand: power-off variants first, then mute.
+     * (with "additional patterns" enabled) deeper per-brand patterns. Only
+     * power-off patterns are served — MUTE is never sent in universal mode.
      */
     override fun universalPatterns(): List<Brand> {
-        val maxDepth = LegacyCatalog.brands.maxOf { it.patterns.size }
+        val powerOffByBrand = LegacyCatalog.brands.map { brand ->
+            brand.patterns.filter { it.isPowerOff() }
+        }
+        val maxDepth = powerOffByBrand.maxOf { it.size }
         val result = mutableListOf<Brand>()
         for (depth in 0 until maxDepth) {
-            val patterns = LegacyCatalog.brands.mapNotNull { brand ->
-                brand.patterns.getOrNull(depth)
-            }
+            val patterns = powerOffByBrand.mapNotNull { it.getOrNull(depth) }
             if (patterns.isNotEmpty()) {
                 result.add(
                     Brand(

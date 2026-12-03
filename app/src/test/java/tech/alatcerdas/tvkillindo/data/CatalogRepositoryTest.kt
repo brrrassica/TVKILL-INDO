@@ -109,6 +109,18 @@ class CatalogRepositoryTest {
     }
 
     @Test
+    fun universalRoundsContainOnlyPowerOffPatterns() {
+        // MUTE patterns (e.g. every brand's second record) must never leak
+        // into deeper universal rounds — they are filtered at the seam.
+        repository.universalPatterns().forEach { round ->
+            assertTrue(round.patterns.isNotEmpty())
+            round.patterns.forEach { pattern ->
+                assertEquals(PatternFunction.POWER_OFF, pattern.function)
+            }
+        }
+    }
+
+    @Test
     fun brandLookupByIdWorks() {
         assertNotNull(repository.brand("samsung"))
         assertEquals("Samsung", repository.brand("samsung")?.displayName)

@@ -94,6 +94,17 @@ class SettingsStateTest {
     }
 
     @Test
+    fun withDelayInputClampsToMaximum() {
+        // Displayed value must match the applied value, so input above the
+        // cap is clamped at normalization time, not only at parse time.
+        assertEquals("1000", SettingsState().withDelayInput("1234").delayText)
+        assertEquals(
+            SettingsState.MAX_DELAY_MILLIS,
+            SettingsState().withDelayInput("1234").delayMillis,
+        )
+    }
+
+    @Test
     fun parseDelayMillisClampsRawPreference() {
         assertEquals(SettingsState.MAX_DELAY_MILLIS, SettingsState.parseDelayMillis("9999"))
         assertEquals(SettingsState.MIN_DELAY_MILLIS, SettingsState.parseDelayMillis("-5"))
