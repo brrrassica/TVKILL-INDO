@@ -45,14 +45,15 @@ data class SettingsState(
 
     /**
      * Returns a copy with the delay set from user input, normalized: only
-     * digits are kept, leading zeros collapse, and the empty result is
-     * preserved so the field can be cleared.
+     * digits are kept, leading zeros collapse, the value is clamped to
+     * [MAX_DELAY_MILLIS] so the displayed delay matches the applied one, and
+     * the empty result is preserved so the field can be cleared.
      */
     fun withDelayInput(raw: String): SettingsState {
         val digitsOnly = raw.filter { it.isDigit() }.take(MAX_DELAY_DIGITS)
         val normalized = when {
             digitsOnly.isEmpty() -> ""
-            else -> digitsOnly.toLong().toString()
+            else -> digitsOnly.toLong().coerceAtMost(MAX_DELAY_MILLIS).toString()
         }
         return copy(delayText = normalized)
     }
