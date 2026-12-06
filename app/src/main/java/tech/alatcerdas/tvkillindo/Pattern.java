@@ -71,10 +71,11 @@ public class Pattern {
      * work on supported devices. Since minSdk is 24, every device uses the normal
      * API >= 21 conversion path that was previously selected for Lollipop and newer
      * (including HTC devices). The pre-Lollipop / Samsung-specific fallbacks are gone.
+     * Package-private so unit tests can verify the timing conversion directly.
      */
-    private static int[] convert(int[] irData, int frequency) {
+    static int[] convert(int[] irData, int frequency) {
         for (int i = 0; i < irData.length; i++) {
-            irData[i] = irData[i] * (1000000 / frequency);
+            irData[i] = (int) Math.round((long) irData[i] * 1000000 / (double) frequency);
         }
         return irData;
     }

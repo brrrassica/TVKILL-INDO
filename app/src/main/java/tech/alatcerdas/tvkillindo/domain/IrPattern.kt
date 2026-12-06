@@ -27,8 +27,7 @@ data class IrPattern(
     /** Converts carrier periods to the microseconds expected by ConsumerIrManager. */
     fun toMicroseconds(): IntArray {
         require(carrierHz > 0) { "carrierHz must be positive" }
-        val periodMicros = 1_000_000 / carrierHz
-        return IntArray(periods.size) { periods[it] * periodMicros }
+        return IntArray(periods.size) { Math.round(periods[it] * 1_000_000.0 / carrierHz).toInt() }
     }
 
     enum class PatternFunction { POWER_OFF, MUTE }
