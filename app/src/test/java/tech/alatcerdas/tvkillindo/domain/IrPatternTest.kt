@@ -21,7 +21,20 @@ class IrPatternTest {
             license = "test",
         )
 
-        assertArrayEquals(intArrayOf(26, 52, 78), pattern.toMicroseconds())
+        assertArrayEquals(intArrayOf(26, 53, 79), pattern.toMicroseconds())
+    }
+
+    @Test
+    fun roundsEachEntryForNonDivisorCarrierFrequency() {
+        // 1_000_000 / 56_000 = 17.857 µs per period; 31 periods ≈ 553.57 µs.
+        val pattern = IrPattern(
+            carrierHz = 56_000,
+            periods = intArrayOf(1, 10, 31),
+            sourceUrl = "test://vector",
+            license = "test",
+        )
+
+        assertArrayEquals(intArrayOf(18, 179, 554), pattern.toMicroseconds())
     }
 
     @Test(expected = IllegalArgumentException::class)
