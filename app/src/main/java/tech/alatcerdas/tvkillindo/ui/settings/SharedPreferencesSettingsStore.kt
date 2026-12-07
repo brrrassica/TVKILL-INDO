@@ -30,11 +30,13 @@ class SharedPreferencesSettingsStore(context: Context) : SettingsStore {
     private val preferences =
         tech.alatcerdas.tvkillindo.Settings.with(context).preferences
 
+    // The delay is normalized through [SettingsState.withDelayInput] so a value
+    // stored by a pre-clamp version (issue #33) is displayed clamped, matching
+    // the applied `parseDelayMillis` value.
     override fun load(): SettingsState = SettingsState(
         additionalPatterns = preferences.getBoolean(KEY_ADDITIONAL_PATTERNS, false),
         showMute = preferences.getBoolean(KEY_SHOW_MUTE, false),
-        delayText = preferences.getString(KEY_DELAY, null) ?: "",
-    )
+    ).withDelayInput(preferences.getString(KEY_DELAY, null) ?: "")
 
     override fun save(state: SettingsState) {
         preferences.edit()
