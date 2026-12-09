@@ -75,8 +75,8 @@ class TransmitService : Service() {
         fun executeRequest(request: TransmitServiceRequest, context: Context) {
             val intent = buildIntent(request, context)
             if (request is TransmitServiceSendRequest) {
-                // API 26+: the service promotes itself to the foreground as soon as
-                // the status update is delivered.
+                // API 26+: onStartCommand promotes itself to the foreground
+                // synchronously before queuing work.
                 ContextCompat.startForegroundService(context, intent)
             } else {
                 // Cancelling does not need to (re)start a foreground service.
@@ -117,8 +117,8 @@ class TransmitService : Service() {
 
     private var verboseInformation: Boolean = false
 
-    // detection if bound (used for showing/ hiding notification)
-    private var cancel = CancellationSignal()
+    // One cancellation signal per queued/running request; cancel() stops all.
+    private val cancellationSignals = java.util.Collections.synchronizedSet(mutableSetOf<CancellationSignal>())
     private val executor = Executors.newSingleThreadExecutor()
     private lateinit var wakeLock: PowerManager.WakeLock
     private var isNotificationVisible = false
@@ -210,12 +210,18 @@ class TransmitService : Service() {
     // managing of current running things
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val request = requestFromIntent(intent!!)
-        val cancel = this.cancel
 
         if (request is TransmitServiceSendRequest) {
             // there is no lock because the selected executor only executes one task per time
 
             pendingRequests++
+
+            // A startForegroundService() start must call startForeground()
+            // synchronously, before waiting on the single-thread executor.
+            promoteToForeground(request)
+
+            val cancel = CancellationSignal()
+            synchronized(cancellationSignals) { cancellationSignals.add(cancel) }
 
             executor.submit {
                 fun execute() {
@@ -299,6 +305,7 @@ class TransmitService : Service() {
                         execute()
                     }
                 } finally {
+                    synchronized(cancellationSignals) { cancellationSignals.remove(cancel) }
                     handler.post {
                         if (--pendingRequests == 0) {
                             status.value = null // nothing is running
@@ -325,9 +332,28 @@ class TransmitService : Service() {
     }
 
     private fun cancel() {
-        cancel.cancel()
-        // create a new signal for next cancelling
-        cancel = CancellationSignal()
+        synchronized(cancellationSignals) {
+            cancellationSignals.forEach { it.cancel() }
+        }
+    }
+
+    private fun promoteToForeground(request: TransmitServiceSendRequest) {
+        if (request.forever) {
+            notificationBuilder.setContentTitle(getString(R.string.mode_running))
+            notificationBuilder.setProgress(100, 0, true)
+        } else {
+            notificationBuilder.setContentTitle(getString(R.string.toast_transmission_initiated))
+            notificationBuilder.setProgress(0, 0, false)
+        }
+
+        val notification = notificationBuilder.build()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            ServiceCompat.startForeground(this, NOTIFICATION_ID, notification,
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+        } else {
+            ServiceCompat.startForeground(this, NOTIFICATION_ID, notification, 0)
+        }
+        isNotificationVisible = true
     }
 
     private fun updateNotification() {

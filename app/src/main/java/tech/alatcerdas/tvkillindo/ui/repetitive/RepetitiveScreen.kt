@@ -40,7 +40,6 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -71,8 +70,8 @@ private data class RoundProgress(val rounds: Int)
  * Repetitive-mode Compose screen (M3 slice): pick a brand (or all brands),
  * then start/stop a loop that keeps sending power-off patterns. Mirrors the
  * legacy repetitive tab, which drove the foreground-service `forever` loop;
- * this slice runs the loop only while the screen is alive, and reports each
- * completed round.
+ * the transmission controller owns cancellation and is not cancelled when
+ * this screen leaves composition, and reports each completed round.
  *
  * The loop runs on [Dispatchers.IO]; round progress reaches the UI through a
  * conflated channel so no Compose state is mutated off the main thread.
@@ -104,10 +103,6 @@ fun RepetitiveScreen(
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     val progressChannel = remember { Channel<RoundProgress>(Channel.CONFLATED) }
-
-    DisposableEffect(controller) {
-        onDispose { controller?.cancel() }
-    }
 
     LaunchedEffect(progressChannel) {
         for (progress in progressChannel) {

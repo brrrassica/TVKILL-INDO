@@ -74,10 +74,10 @@ class Settings private constructor(context: Context) {
 
         appWidgetIds = Collections.unmodifiableSet(
                 HashSet<Int>(
-                        preferences.getString(PREF_WIDGET_IDS, "")!!
+                        preferences.getString(PREF_WIDGET_IDS, "").orEmpty()
                                 .split(",")
                                 .filter { !it.isEmpty() }
-                                .map { it.toInt() }
+                                .mapNotNull { it.toIntOrNull() }
                 )
         )
     }

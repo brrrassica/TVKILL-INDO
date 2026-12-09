@@ -34,7 +34,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -46,6 +45,8 @@ import tech.alatcerdas.tvkillindo.domain.Brand
 import tech.alatcerdas.tvkillindo.domain.IrPattern
 import tech.alatcerdas.tvkillindo.transport.TvTransport
 import tech.alatcerdas.tvkillindo.ui.theme.TvkillIndoTheme
+
+private data class PendingTransmissionOutcome(val id: Long, val outcome: TransmissionOutcome)
 
 /**
  * First real Compose screen (M3 slice): a searchable, region-filterable list
@@ -69,15 +70,16 @@ fun BrandListScreen(
     var region by rememberSaveable { mutableStateOf(RegionFilter.ALL) }
     val state = BrandListState(query = query, selectedRegion = region)
     val snackbarHostState = remember { SnackbarHostState() }
-    val scope = rememberCoroutineScope()
 
     // Latest outcome is held in state so the resource is resolved via
     // stringResource() (composition-safe, lint-approved), then shown once
-    // in a LaunchedEffect.
-    var pendingOutcome by remember { mutableStateOf<TransmissionOutcome?>(null) }
-    pendingOutcome?.let { outcome ->
-        val message = stringResource(outcome.messageRes())
-        LaunchedEffect(outcome) {
+    // in a LaunchedEffect. A unique id makes consecutive identical outcomes
+    // (e.g. two `Sent` results) re-emit instead of being a state no-op.
+    var pendingOutcome by remember { mutableStateOf<PendingTransmissionOutcome?>(null) }
+    var nextOutcomeId by remember { mutableStateOf(0L) }
+    pendingOutcome?.let { event ->
+        val message = stringResource(event.outcome.messageRes())
+        LaunchedEffect(event.id) {
             snackbarHostState.currentSnackbarData?.dismiss()
             val result = snackbarHostState.showSnackbar(
                 message = message,
@@ -86,7 +88,7 @@ fun BrandListScreen(
             if (result == SnackbarResult.ActionPerformed) {
                 // TODO(M5): open a "did it work?" feedback report.
             }
-            pendingOutcome = null
+            if (pendingOutcome?.id == event.id) pendingOutcome = null
         }
     }
 
@@ -135,10 +137,18 @@ fun BrandListScreen(
                             brand = brand,
                             showMute = showMute,
                             onBrandClick = { brand ->
-                                pendingOutcome = controller?.transmit(brand)
+                                val outcome = controller?.transmit(brand)
+                                if (outcome != null) {
+                                    nextOutcomeId += 1
+                                    pendingOutcome = PendingTransmissionOutcome(nextOutcomeId, outcome)
+                                }
                             },
                             onMuteClick = { brand ->
-                                pendingOutcome = controller?.transmitMute(brand)
+                                val outcome = controller?.transmitMute(brand)
+                                if (outcome != null) {
+                                    nextOutcomeId += 1
+                                    pendingOutcome = PendingTransmissionOutcome(nextOutcomeId, outcome)
+                                }
                             },
                         )
                         HorizontalDivider()
