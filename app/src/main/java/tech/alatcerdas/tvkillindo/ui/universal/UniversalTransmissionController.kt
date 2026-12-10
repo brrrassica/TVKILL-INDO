@@ -16,10 +16,25 @@
  */
 package tech.alatcerdas.tvkillindo.ui.universal
 
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import java.util.concurrent.atomic.AtomicBoolean
 import tech.alatcerdas.tvkillindo.domain.Brand
 import tech.alatcerdas.tvkillindo.domain.UniversalSequence
 import tech.alatcerdas.tvkillindo.transport.TvTransport
+
+/**
+ * Observable snapshot of a universal-mode run so the UI can source
+ * `running`/progress from the cached controller instead of composition
+ * state — the state then survives recomposition, tab switches and
+ * configuration changes (issue #36).
+ */
+data class UniversalRunState(
+    val running: Boolean = false,
+    val sent: Int = 0,
+    val total: Int = 0,
+)
 
 /**
  * Outcome of one universal-mode transmission run from the Compose screen.
@@ -60,6 +75,15 @@ class UniversalTransmissionController(
     private val cancelFlag = AtomicBoolean(false)
     private val running = AtomicBoolean(false)
 
+    private val _runState = MutableStateFlow(UniversalRunState())
+
+    /**
+     * Run state observable across recomposition and navigation: the screen
+     * collects it so a still-running sequence stays visible after the
+     * composable leaves composition or the Activity is recreated (issue #36).
+     */
+    val runState: StateFlow<UniversalRunState> = _runState.asStateFlow()
+
     /** Requests cancellation of the currently running sequence (if any). */
     fun cancel() {
         cancelFlag.set(true)
@@ -89,6 +113,7 @@ class UniversalTransmissionController(
         if (!running.compareAndSet(false, true)) return UniversalOutcome.Cancelled(0)
         try {
             val steps = UniversalSequence.build(brands, additionalPatterns)
+            _runState.value = UniversalRunState(running = true, sent = 0, total = steps.size)
             if (steps.isEmpty()) return UniversalOutcome.NoPatterns
             if (!transport.isAvailable()) return UniversalOutcome.TransportUnavailable
 
@@ -100,6 +125,7 @@ class UniversalTransmissionController(
                     onSuccess = {
                         sent++
                         onProgress(sent, steps.size)
+                        _runState.value = UniversalRunState(running = true, sent = sent, total = steps.size)
                     },
                     onFailure = { return UniversalOutcome.Error(it.message ?: it.javaClass.simpleName, sent) },
                 )
@@ -115,6 +141,7 @@ class UniversalTransmissionController(
             return UniversalOutcome.Completed(sent)
         } finally {
             running.set(false)
+            _runState.value = _runState.value.copy(running = false)
         }
     }
 
@@ -131,6 +158,7 @@ class UniversalTransmissionController(
         if (!running.compareAndSet(false, true)) return UniversalOutcome.Cancelled(0)
         try {
             val steps = UniversalSequence.muteSequence(brands)
+            _runState.value = UniversalRunState(running = true, sent = 0, total = steps.size)
             if (steps.isEmpty()) return UniversalOutcome.NoPatterns
             if (!transport.isAvailable()) return UniversalOutcome.TransportUnavailable
 
@@ -142,6 +170,7 @@ class UniversalTransmissionController(
                     onSuccess = {
                         sent++
                         onProgress(sent, steps.size)
+                        _runState.value = UniversalRunState(running = true, sent = sent, total = steps.size)
                     },
                     onFailure = { return UniversalOutcome.Error(it.message ?: it.javaClass.simpleName, sent) },
                 )
@@ -157,6 +186,7 @@ class UniversalTransmissionController(
             return UniversalOutcome.Completed(sent)
         } finally {
             running.set(false)
+            _runState.value = _runState.value.copy(running = false)
         }
     }
 

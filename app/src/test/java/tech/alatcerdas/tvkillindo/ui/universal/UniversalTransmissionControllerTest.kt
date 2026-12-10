@@ -17,6 +17,7 @@
 package tech.alatcerdas.tvkillindo.ui.universal
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import tech.alatcerdas.tvkillindo.domain.Brand
@@ -24,6 +25,8 @@ import tech.alatcerdas.tvkillindo.domain.IrPattern
 import tech.alatcerdas.tvkillindo.domain.IrPattern.Confidence
 import tech.alatcerdas.tvkillindo.domain.IrPattern.PatternFunction
 import tech.alatcerdas.tvkillindo.transport.TvTransport
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 class UniversalTransmissionControllerTest {
 
@@ -251,5 +254,54 @@ class UniversalTransmissionControllerTest {
 
         assertEquals(UniversalOutcome.Completed(1), outcome)
         assertEquals(1, transport.sent.size)
+    }
+
+    @Test
+    fun runStateIsObservableDuringAndAfterRun() {
+        val sendStarted = CountDownLatch(1)
+        val allowReturn = CountDownLatch(1)
+        val transport = object : TvTransport {
+            val sent = mutableListOf<IrPattern>()
+            override val id: String = "fake"
+            override val displayName: String = "Fake"
+            override fun isAvailable(): Boolean = true
+            override fun send(pattern: IrPattern): Result<Unit> {
+                sent += pattern
+                sendStarted.countDown()
+                allowReturn.await(5, TimeUnit.SECONDS)
+                return Result.success(Unit)
+            }
+        }
+        val controller = UniversalTransmissionController(transport)
+
+        val worker = Thread {
+            controller.transmit(
+                listOf(brand("samsung", powerOff()), brand("sony", powerOff())),
+                additionalPatterns = false,
+                delayMillis = 0,
+            )
+        }
+        worker.start()
+
+        // Mid-run: the UI must see running=true and progress even from
+        // another "screen" instance (issue #36).
+        assertTrue(sendStarted.await(5, TimeUnit.SECONDS))
+        val midRun = controller.runState.value
+        assertTrue(midRun.running)
+        assertEquals(2, midRun.total)
+
+        controller.cancel()
+        allowReturn.countDown()
+        worker.join(5000)
+
+        val afterRun = controller.runState.value
+        assertFalse(afterRun.running)
+    }
+
+    @Test
+    fun runStateStartsIdle() {
+        val controller = UniversalTransmissionController(FakeTransport())
+
+        assertEquals(UniversalRunState(running = false, sent = 0, total = 0), controller.runState.value)
     }
 }

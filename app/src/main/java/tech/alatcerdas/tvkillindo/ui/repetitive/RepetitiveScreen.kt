@@ -41,6 +41,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -54,7 +55,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import tech.alatcerdas.tvkillindo.R
@@ -63,9 +64,6 @@ import tech.alatcerdas.tvkillindo.domain.IrPattern
 import tech.alatcerdas.tvkillindo.transport.TvTransport
 import tech.alatcerdas.tvkillindo.ui.theme.TvkillIndoTheme
 
-/** Progress sample pushed from the transmitting thread to the UI. */
-private data class RoundProgress(val rounds: Int)
-
 /**
  * Repetitive-mode Compose screen (M3 slice): pick a brand (or all brands),
  * then start/stop a loop that keeps sending power-off patterns. Mirrors the
@@ -73,8 +71,10 @@ private data class RoundProgress(val rounds: Int)
  * the transmission controller owns cancellation and is not cancelled when
  * this screen leaves composition, and reports each completed round.
  *
- * The loop runs on [Dispatchers.IO]; round progress reaches the UI through a
- * conflated channel so no Compose state is mutated off the main thread.
+ * The loop runs on [Dispatchers.IO]; `running` and round progress are sourced
+ * from the cached controller's [RepetitiveTransmissionController.runState] so
+ * a still-running loop stays visible across recomposition, tab switches and
+ * configuration changes (issue #36).
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -93,27 +93,21 @@ fun RepetitiveScreen(
     var state by remember(brands, allBrandsLabel) {
         mutableStateOf(RepetitiveState(brands = brands, allBrandsLabel = allBrandsLabel))
     }
-    var running by remember { mutableStateOf(false) }
     var stopping by remember { mutableStateOf(false) }
     var additionalPatterns by rememberSaveable { mutableStateOf(additionalPatternsDefault) }
     LaunchedEffect(additionalPatternsDefault) { additionalPatterns = additionalPatternsDefault }
-    var rounds by remember { mutableStateOf(0) }
+    // Run/round state lives on the cached controller, so switching tabs or
+    // rotating the device keeps showing the in-flight loop (issue #36).
+    val runState by (controller?.runState ?: remember { MutableStateFlow(RepetitiveRunState()) })
+        .collectAsState()
     var pendingOutcome by remember { mutableStateOf<RepetitiveOutcome?>(null) }
 
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
-    val progressChannel = remember { Channel<RoundProgress>(Channel.CONFLATED) }
-
-    LaunchedEffect(progressChannel) {
-        for (progress in progressChannel) {
-            rounds = progress.rounds
-        }
-    }
 
     pendingOutcome?.let { outcome ->
         val message = stringResource(outcome.messageRes(), outcome.rounds())
         LaunchedEffect(outcome) {
-            running = false
             stopping = false
             snackbarHostState.currentSnackbarData?.dismiss()
             snackbarHostState.showSnackbar(message)
@@ -139,13 +133,13 @@ fun RepetitiveScreen(
                 return@Column
             }
 
-            if (running) {
+            if (runState.running) {
                 Text(
                     text = stringResource(R.string.mode_running),
                     style = MaterialTheme.typography.titleMedium,
                 )
                 Text(
-                    text = stringResource(R.string.repetitive_rounds, rounds),
+                    text = stringResource(R.string.repetitive_rounds, runState.rounds),
                     style = MaterialTheme.typography.bodyMedium,
                 )
                 Button(
@@ -184,18 +178,13 @@ fun RepetitiveScreen(
                 Button(
                     onClick = {
                         controller?.reset()
-                        running = true
                         stopping = false
-                        rounds = 0
                         scope.launch {
                             val outcome = withContext(Dispatchers.IO) {
                                 controller?.transmit(
                                     brands = state.selectedBrands(),
                                     additionalPatterns = additionalPatterns,
                                     delayMillis = delayMillis,
-                                    onRound = { done ->
-                                        progressChannel.trySend(RoundProgress(done))
-                                    },
                                 ) ?: RepetitiveOutcome.Stopped(0)
                             }
                             pendingOutcome = outcome

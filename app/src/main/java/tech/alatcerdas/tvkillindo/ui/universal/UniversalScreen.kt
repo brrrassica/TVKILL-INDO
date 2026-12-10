@@ -36,6 +36,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -49,18 +50,14 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import tech.alatcerdas.tvkillindo.R
 import tech.alatcerdas.tvkillindo.domain.Brand
 import tech.alatcerdas.tvkillindo.domain.IrPattern
-import tech.alatcerdas.tvkillindo.domain.UniversalSequence
 import tech.alatcerdas.tvkillindo.transport.TvTransport
 import tech.alatcerdas.tvkillindo.ui.theme.TvkillIndoTheme
-
-/** Progress sample pushed from the transmitting thread to the UI. */
-private data class SendProgress(val sent: Int, val total: Int)
 
 /**
  * Universal-mode Compose screen (M3 slice): one big button transmits a
@@ -69,8 +66,10 @@ private data class SendProgress(val sent: Int, val total: Int)
  * legacy "additional patterns" setting; the inter-pattern delay follows the
  * legacy "delay" setting.
  *
- * Transmission runs on [Dispatchers.IO]; progress reaches the UI through a
- * conflated channel so no Compose state is mutated off the main thread.
+ * Transmission runs on [Dispatchers.IO]; `running` and progress are sourced
+ * from the cached controller's [UniversalTransmissionController.runState] so
+ * a still-running sequence stays visible across recomposition, tab switches
+ * and configuration changes (issue #36).
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -83,29 +82,21 @@ fun UniversalScreen(
     showMute: Boolean = false,
     controller: UniversalTransmissionController? = null,
 ) {
-    var running by remember { mutableStateOf(false) }
     var cancelling by remember { mutableStateOf(false) }
     var additionalPatterns by rememberSaveable { mutableStateOf(additionalPatternsDefault) }
     LaunchedEffect(additionalPatternsDefault) { additionalPatterns = additionalPatternsDefault }
-    var sentCount by remember { mutableStateOf(0) }
-    var totalCount by remember { mutableStateOf(0) }
+    // Run/progress state lives on the cached controller, so switching tabs
+    // or rotating the device keeps showing the in-flight run (issue #36).
+    val runState by (controller?.runState ?: remember { MutableStateFlow(UniversalRunState()) })
+        .collectAsState()
     var pendingOutcome by remember { mutableStateOf<UniversalOutcome?>(null) }
 
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
-    val progressChannel = remember { Channel<SendProgress>(Channel.CONFLATED) }
-
-    LaunchedEffect(progressChannel) {
-        for (progress in progressChannel) {
-            sentCount = progress.sent
-            totalCount = progress.total
-        }
-    }
 
     pendingOutcome?.let { outcome ->
         val message = stringResource(outcome.messageRes(), outcome.stepsSent())
         LaunchedEffect(outcome) {
-            running = false
             cancelling = false
             snackbarHostState.currentSnackbarData?.dismiss()
             snackbarHostState.showSnackbar(message)
@@ -130,18 +121,18 @@ fun UniversalScreen(
                 return@Column
             }
 
-            if (running) {
+            if (runState.running) {
                 Text(
                     text = stringResource(R.string.pd_transmission_in_progress),
                     style = MaterialTheme.typography.titleMedium,
                 )
-                if (totalCount > 0) {
+                if (runState.total > 0) {
                     LinearProgressIndicator(
-                        progress = { sentCount.toFloat() / totalCount },
+                        progress = { runState.sent.toFloat() / runState.total },
                         modifier = Modifier.fillMaxWidth(),
                     )
                     Text(
-                        text = stringResource(R.string.universal_progress, sentCount, totalCount),
+                        text = stringResource(R.string.universal_progress, runState.sent, runState.total),
                         style = MaterialTheme.typography.bodyMedium,
                     )
                 }
@@ -158,19 +149,13 @@ fun UniversalScreen(
                 Button(
                     onClick = {
                         controller?.reset()
-                        running = true
                         cancelling = false
-                        sentCount = 0
-                        totalCount = UniversalSequence.build(brands, additionalPatterns).size
                         scope.launch {
                             val outcome = withContext(Dispatchers.IO) {
                                 controller?.transmit(
                                     brands = brands,
                                     additionalPatterns = additionalPatterns,
                                     delayMillis = delayMillis,
-                                    onProgress = { sent, total ->
-                                        progressChannel.trySend(SendProgress(sent, total))
-                                    },
                                 ) ?: UniversalOutcome.Completed(0)
                             }
                             pendingOutcome = outcome
@@ -195,18 +180,12 @@ fun UniversalScreen(
                 if (showMute) Button(
                     onClick = {
                         controller?.reset()
-                        running = true
                         cancelling = false
-                        sentCount = 0
-                        totalCount = UniversalSequence.muteSequence(brands).size
                         scope.launch {
                             val outcome = withContext(Dispatchers.IO) {
                                 controller?.transmitMute(
                                     brands = brands,
                                     delayMillis = delayMillis,
-                                    onProgress = { sent, total ->
-                                        progressChannel.trySend(SendProgress(sent, total))
-                                    },
                                 ) ?: UniversalOutcome.Completed(0)
                             }
                             pendingOutcome = outcome

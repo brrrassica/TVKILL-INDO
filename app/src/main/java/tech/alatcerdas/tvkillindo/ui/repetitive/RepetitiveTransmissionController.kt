@@ -16,10 +16,24 @@
  */
 package tech.alatcerdas.tvkillindo.ui.repetitive
 
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import java.util.concurrent.atomic.AtomicBoolean
 import tech.alatcerdas.tvkillindo.domain.Brand
 import tech.alatcerdas.tvkillindo.domain.UniversalSequence
 import tech.alatcerdas.tvkillindo.transport.TvTransport
+
+/**
+ * Observable snapshot of a repetitive-mode run so the UI can source
+ * `running`/round progress from the cached controller instead of composition
+ * state — the state then survives recomposition, tab switches and
+ * configuration changes (issue #36).
+ */
+data class RepetitiveRunState(
+    val running: Boolean = false,
+    val rounds: Int = 0,
+)
 
 /**
  * Outcome of a repetitive-mode run from the Compose screen. Repetitive mode
@@ -65,6 +79,15 @@ class RepetitiveTransmissionController(
     private val cancelFlag = AtomicBoolean(false)
     private val running = AtomicBoolean(false)
 
+    private val _runState = MutableStateFlow(RepetitiveRunState())
+
+    /**
+     * Run state observable across recomposition and navigation: the screen
+     * collects it so a still-running transmission stays visible after the
+     * composable leaves composition or the Activity is recreated (issue #36).
+     */
+    val runState: StateFlow<RepetitiveRunState> = _runState.asStateFlow()
+
     /** Requests cancellation of the currently running loop (if any). */
     fun cancel() {
         cancelFlag.set(true)
@@ -92,6 +115,7 @@ class RepetitiveTransmissionController(
     ): RepetitiveOutcome {
         if (!running.compareAndSet(false, true)) return RepetitiveOutcome.Stopped(0)
         try {
+            _runState.value = RepetitiveRunState(running = true, rounds = 0)
             val steps = UniversalSequence.build(brands, additionalPatterns)
             if (steps.isEmpty()) return RepetitiveOutcome.NoPatterns
             if (!transport.isAvailable()) return RepetitiveOutcome.TransportUnavailable
@@ -120,9 +144,11 @@ class RepetitiveTransmissionController(
                 }
                 rounds++
                 onRound(rounds)
+                _runState.value = RepetitiveRunState(running = true, rounds = rounds)
             }
         } finally {
             running.set(false)
+            _runState.value = _runState.value.copy(running = false)
         }
     }
 }

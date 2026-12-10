@@ -17,6 +17,7 @@
 package tech.alatcerdas.tvkillindo.ui.repetitive
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import tech.alatcerdas.tvkillindo.domain.Brand
@@ -125,6 +126,54 @@ class RepetitiveTransmissionControllerTest {
         assertTrue(outcome is RepetitiveOutcome.Stopped)
         assertEquals(1, transport.sent.size)
         assertTrue(rounds.isEmpty())
+    }
+
+    @Test
+    fun runStateIsObservableDuringAndAfterRun() {
+        val sendStarted = CountDownLatch(1)
+        val allowReturn = CountDownLatch(1)
+        val transport = object : TvTransport {
+            val sent = mutableListOf<IrPattern>()
+            override val id: String = "fake"
+            override val displayName: String = "Fake"
+            override fun isAvailable(): Boolean = true
+            override fun send(pattern: IrPattern): Result<Unit> {
+                sent += pattern
+                sendStarted.countDown()
+                allowReturn.await(5, TimeUnit.SECONDS)
+                return Result.success(Unit)
+            }
+        }
+        val controller = RepetitiveTransmissionController(transport)
+
+        val worker = Thread {
+            controller.transmit(
+                listOf(brand("samsung", powerOff()), brand("sony", powerOff())),
+                additionalPatterns = false,
+                delayMillis = 0,
+            )
+        }
+        worker.start()
+
+        // Mid-run: the UI must see running=true even from another "screen".
+        assertTrue(sendStarted.await(5, TimeUnit.SECONDS))
+        val midRun = controller.runState.value
+        assertTrue(midRun.running)
+
+        controller.cancel()
+        allowReturn.countDown()
+        worker.join(5000)
+
+        val afterRun = controller.runState.value
+        assertFalse(afterRun.running)
+        assertEquals(midRun.rounds, afterRun.rounds)
+    }
+
+    @Test
+    fun runStateStartsIdle() {
+        val controller = RepetitiveTransmissionController(FakeTransport())
+
+        assertEquals(RepetitiveRunState(running = false, rounds = 0), controller.runState.value)
     }
 
     @Test
