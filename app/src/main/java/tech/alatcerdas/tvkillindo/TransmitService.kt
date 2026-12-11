@@ -250,7 +250,7 @@ class TransmitService : Service() {
 
                                     if (i < brand.patterns.size) {
                                         if (!request.forever) {
-                                            status.postValue(TransmitServiceStatus(
+                                            postStatus(TransmitServiceStatus(
                                                     request,
                                                     TransmitServiceProgress(transmittedPatterns++, numOfPatterns)
                                             ))
@@ -271,7 +271,7 @@ class TransmitService : Service() {
                                 }
 
                                 if (!request.forever) {
-                                    status.postValue(TransmitServiceStatus(
+                                    postStatus(TransmitServiceStatus(
                                             request,
                                             TransmitServiceProgress(transmittedPatterns++, numOfPatterns)
                                     ))
@@ -295,7 +295,7 @@ class TransmitService : Service() {
                 }
 
                 try {
-                    status.postValue(TransmitServiceStatus(request, null))  // inform about this request
+                    postStatus(TransmitServiceStatus(request, null))  // inform about this request
 
                     if (request.forever) {
                         while (!cancel.isCanceled) {
@@ -334,6 +334,20 @@ class TransmitService : Service() {
     private fun cancel() {
         synchronized(cancellationSignals) {
             cancellationSignals.forEach { it.cancel() }
+        }
+    }
+
+    /**
+     * Publishes worker-side status updates through the main-thread handler so
+     * they are looper-ordered with onDestroy()'s `status.value = null`;
+     * `stopped` guards the window where an already-queued post would otherwise
+     * run after a system-initiated destroy and resurrect a dead request.
+     */
+    private fun postStatus(newStatus: TransmitServiceStatus) {
+        handler.post {
+            if (!stopped) {
+                status.value = newStatus
+            }
         }
     }
 

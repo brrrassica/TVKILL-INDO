@@ -64,6 +64,8 @@ import tech.alatcerdas.tvkillindo.domain.IrPattern
 import tech.alatcerdas.tvkillindo.transport.TvTransport
 import tech.alatcerdas.tvkillindo.ui.theme.TvkillIndoTheme
 
+private data class PendingTransmissionOutcome(val id: Long, val outcome: RepetitiveOutcome)
+
 /**
  * Repetitive-mode Compose screen (M3 slice): pick a brand (or all brands),
  * then start/stop a loop that keeps sending power-off patterns. Mirrors the
@@ -100,18 +102,23 @@ fun RepetitiveScreen(
     // rotating the device keeps showing the in-flight loop (issue #36).
     val runState by (controller?.runState ?: remember { MutableStateFlow(RepetitiveRunState()) })
         .collectAsState()
-    var pendingOutcome by remember { mutableStateOf<RepetitiveOutcome?>(null) }
+    // Latest outcome is held wrapped in a unique id so consecutive identical
+    // outcomes (e.g. two Stopped(0) results) re-emit the snackbar instead
+    // of being a state no-op; the clear only drops the shown id, never a
+    // newer outcome assigned while the snackbar was visible.
+    var pendingOutcome by remember { mutableStateOf<PendingTransmissionOutcome?>(null) }
+    var nextOutcomeId by remember { mutableStateOf(0L) }
 
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
 
-    pendingOutcome?.let { outcome ->
-        val message = stringResource(outcome.messageRes(), outcome.rounds())
-        LaunchedEffect(outcome) {
+    pendingOutcome?.let { event ->
+        val message = stringResource(event.outcome.messageRes(), event.outcome.rounds())
+        LaunchedEffect(event.id) {
             stopping = false
             snackbarHostState.currentSnackbarData?.dismiss()
             snackbarHostState.showSnackbar(message)
-            pendingOutcome = null
+            if (pendingOutcome?.id == event.id) pendingOutcome = null
         }
     }
 
@@ -187,7 +194,8 @@ fun RepetitiveScreen(
                                     delayMillis = delayMillis,
                                 ) ?: RepetitiveOutcome.Stopped(0)
                             }
-                            pendingOutcome = outcome
+                            nextOutcomeId += 1
+                            pendingOutcome = PendingTransmissionOutcome(nextOutcomeId, outcome)
                         }
                     },
                     colors = ButtonDefaults.buttonColors(
