@@ -59,6 +59,8 @@ import tech.alatcerdas.tvkillindo.domain.IrPattern
 import tech.alatcerdas.tvkillindo.transport.TvTransport
 import tech.alatcerdas.tvkillindo.ui.theme.TvkillIndoTheme
 
+private data class PendingTransmissionOutcome(val id: Long, val outcome: UniversalOutcome)
+
 /**
  * Universal-mode Compose screen (M3 slice): one big button transmits a
  * power-off pattern of every brand in sequence, mirroring the legacy
@@ -89,18 +91,23 @@ fun UniversalScreen(
     // or rotating the device keeps showing the in-flight run (issue #36).
     val runState by (controller?.runState ?: remember { MutableStateFlow(UniversalRunState()) })
         .collectAsState()
-    var pendingOutcome by remember { mutableStateOf<UniversalOutcome?>(null) }
+    // Latest outcome is held wrapped in a unique id so consecutive identical
+    // outcomes (e.g. two Completed(0) results) re-emit the snackbar instead
+    // of being a state no-op; the clear only drops the shown id, never a
+    // newer outcome assigned while the snackbar was visible.
+    var pendingOutcome by remember { mutableStateOf<PendingTransmissionOutcome?>(null) }
+    var nextOutcomeId by remember { mutableStateOf(0L) }
 
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
 
-    pendingOutcome?.let { outcome ->
-        val message = stringResource(outcome.messageRes(), outcome.stepsSent())
-        LaunchedEffect(outcome) {
+    pendingOutcome?.let { event ->
+        val message = stringResource(event.outcome.messageRes(), event.outcome.stepsSent())
+        LaunchedEffect(event.id) {
             cancelling = false
             snackbarHostState.currentSnackbarData?.dismiss()
             snackbarHostState.showSnackbar(message)
-            pendingOutcome = null
+            if (pendingOutcome?.id == event.id) pendingOutcome = null
         }
     }
 
@@ -158,7 +165,8 @@ fun UniversalScreen(
                                     delayMillis = delayMillis,
                                 ) ?: UniversalOutcome.Completed(0)
                             }
-                            pendingOutcome = outcome
+                            nextOutcomeId += 1
+                            pendingOutcome = PendingTransmissionOutcome(nextOutcomeId, outcome)
                         }
                     },
                     colors = ButtonDefaults.buttonColors(
@@ -188,7 +196,8 @@ fun UniversalScreen(
                                     delayMillis = delayMillis,
                                 ) ?: UniversalOutcome.Completed(0)
                             }
-                            pendingOutcome = outcome
+                            nextOutcomeId += 1
+                            pendingOutcome = PendingTransmissionOutcome(nextOutcomeId, outcome)
                         }
                     },
                     colors = ButtonDefaults.outlinedButtonColors(
