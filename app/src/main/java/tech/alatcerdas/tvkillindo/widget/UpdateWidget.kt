@@ -17,12 +17,17 @@
  */
 package tech.alatcerdas.tvkillindo.widget
 
+import android.Manifest
 import android.app.PendingIntent
 import android.appwidget.AppWidgetManager
 import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
 import android.os.Build
 import android.widget.RemoteViews
+import androidx.core.content.ContextCompat
 import tech.alatcerdas.tvkillindo.*
+import tech.alatcerdas.tvkillindo.ui.ComposeShellActivity
 
 object UpdateWidget {
     fun updateAllWidgets(context: Context) {
@@ -43,7 +48,26 @@ object UpdateWidget {
         // ContextCompat.startForegroundService(); TransmitService calls startForeground()
         // as soon as the request is handled. Older devices (API 24/25) use startService()
         // as before.
-        val powerOffPendingIntent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        // Android 13+ requires runtime POST_NOTIFICATIONS to show the
+        // service's persistent cancel notification, but that permission is
+        // only requested inside ComposeShellActivity. A transmission started
+        // here on a device where it is not granted would run silently
+        // suppressed (issue #48), so route those taps through the activity
+        // first, where the runtime request and the in-app denied-state UI live.
+        val powerOffPendingIntent = if (
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
+                        PackageManager.PERMISSION_GRANTED
+        ) {
+            PendingIntent.getActivity(
+                    context,
+                    PendingIntents.WIDGET_OPEN_APP,
+                    Intent(context, ComposeShellActivity::class.java).apply {
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                    },
+                    flags
+            )
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             PendingIntent.getForegroundService(context, PendingIntents.WIDGET_POWER_OFF, powerOffIntent, flags)
         } else {
             PendingIntent.getService(context, PendingIntents.WIDGET_POWER_OFF, powerOffIntent, flags)

@@ -34,6 +34,7 @@ import androidx.core.os.CancellationSignal
 import androidx.lifecycle.LiveData
 import androidx.lifecycle.MutableLiveData
 import androidx.lifecycle.Observer
+import tech.alatcerdas.tvkillindo.transport.ConsumerIrTvTransport
 import tech.alatcerdas.tvkillindo.widget.UpdateWidget
 import java.io.Serializable
 import java.util.concurrent.Executors
@@ -103,15 +104,22 @@ class TransmitService : Service() {
          * only used in-process; the intent carries plain primitives.
          */
         fun requestFromIntent(intent: Intent): TransmitServiceRequest {
-            return if (intent.getBooleanExtra(EXTRA_REQUEST, false)) {
-                TransmitServiceSendRequest(
-                        TransmitServiceAction.valueOf(intent.getStringExtra(EXTRA_ACTION)!!),
-                        intent.getBooleanExtra(EXTRA_FOREVER, false),
-                        intent.getStringExtra(EXTRA_BRAND_NAME)
-                )
-            } else {
-                TransmitServiceCancelRequest
+            if (!intent.getBooleanExtra(EXTRA_REQUEST, false)) {
+                return TransmitServiceCancelRequest
             }
+
+            // A missing or unknown action extra (stale or malformed start
+            // intent) degrades to a no-op cancel instead of crashing on
+            // valueOf() (issue #47).
+            val action = TransmitServiceAction.entries.firstOrNull {
+                it.name == intent.getStringExtra(EXTRA_ACTION)
+            } ?: return TransmitServiceCancelRequest
+
+            return TransmitServiceSendRequest(
+                    action,
+                    intent.getBooleanExtra(EXTRA_FOREVER, false),
+                    intent.getStringExtra(EXTRA_BRAND_NAME)
+            )
         }
     }
 
@@ -209,16 +217,30 @@ class TransmitService : Service() {
 
     // managing of current running things
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        val request = requestFromIntent(intent!!)
+        // The platform contract allows a null intent here, and a stale or
+        // malformed start must not crash the service before startForeground()
+        // (issue #47); such a start degrades to a cancel/no-op instead.
+        val request = intent?.let(::requestFromIntent) ?: TransmitServiceCancelRequest
 
         if (request is TransmitServiceSendRequest) {
-            // there is no lock because the selected executor only executes one task per time
-
-            pendingRequests++
-
             // A startForegroundService() start must call startForeground()
             // synchronously, before waiting on the single-thread executor.
             promoteToForeground(request)
+
+            // The manifest declares the IR feature as optional, so the widget
+            // can start this service on devices without an IR blaster. There
+            // every send is silently skipped while the loops below still sleep
+            // through the whole catalog and hold the wake lock, so check the
+            // emitter availability once up front and stop immediately
+            // (issue #49).
+            if (!ConsumerIrTvTransport(applicationContext).isAvailable()) {
+                stopSelf()
+                return START_NOT_STICKY
+            }
+
+            // there is no lock because the selected executor only executes one task per time
+
+            pendingRequests++
 
             val cancel = CancellationSignal()
             synchronized(cancellationSignals) { cancellationSignals.add(cancel) }
