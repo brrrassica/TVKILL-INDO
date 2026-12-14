@@ -43,6 +43,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.lifecycle.Observer
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.navigation.compose.NavHost
@@ -51,6 +52,7 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import tech.alatcerdas.tvkillindo.R
 import tech.alatcerdas.tvkillindo.Settings
+import tech.alatcerdas.tvkillindo.TransmitService
 import tech.alatcerdas.tvkillindo.data.CatalogRepository
 import tech.alatcerdas.tvkillindo.transport.ConsumerIrTvTransport
 import tech.alatcerdas.tvkillindo.ui.brandlist.BrandListScreen
@@ -142,6 +144,26 @@ class ComposeShellActivity : ComponentActivity() {
         if (!granted) {
             Toast.makeText(this, R.string.toast_notification_permission_denied, Toast.LENGTH_LONG).show()
         }
+    }
+
+    // Observing TransmitService.subscribeIfRunning marks the app as in the
+    // foreground so the service suppresses its notification while this UI is
+    // open and restores it when it leaves (issue #46).
+    private var foregroundObserver: Observer<Void>? = null
+
+    override fun onStart() {
+        super.onStart()
+
+        val observer = Observer<Void> { }
+        TransmitService.subscribeIfRunning.observeForever(observer)
+        foregroundObserver = observer
+    }
+
+    override fun onStop() {
+        super.onStop()
+
+        foregroundObserver?.let { TransmitService.subscribeIfRunning.removeObserver(it) }
+        foregroundObserver = null
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
