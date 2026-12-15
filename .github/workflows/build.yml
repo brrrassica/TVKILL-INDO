@@ -7,7 +7,7 @@ on:
 
 jobs:
   build:
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, opencode-sam, tvkill-indo]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -30,7 +30,7 @@ jobs:
   # The JDK version is part of the reproducibility contract: do not change it
   # without regenerating the reference APK hash for the release tag.
   reproducible-release:
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, opencode-sam, tvkill-indo]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
