@@ -43,6 +43,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -88,12 +89,21 @@ fun RepetitiveScreen(
     hasIrEmitter: Boolean = true,
     controller: RepetitiveTransmissionController? = null,
 ) {
-    // RepetitiveState holds List<Brand>, which is not Bundle-storable; the
-    // whole state is derivable from `brands`, so plain remember is correct
-    // (issue #2).
+    // Only the selected brand index is user input, so it is persisted with
+    // rememberSaveable and survives configuration changes and process death;
+    // it is clamped against the brand list on restore. The rest of
+    // RepetitiveState holds List<Brand>, which is not Bundle-storable and is
+    // derivable from `brands`, so plain remember is correct (issue #2, #45).
     val allBrandsLabel = stringResource(R.string.allBrands)
+    var selectedPosition by rememberSaveable { mutableIntStateOf(0) }
     var state by remember(brands, allBrandsLabel) {
-        mutableStateOf(RepetitiveState(brands = brands, allBrandsLabel = allBrandsLabel))
+        mutableStateOf(
+            RepetitiveState(
+                brands = brands,
+                allBrandsLabel = allBrandsLabel,
+                selectedPosition = selectedPosition.coerceIn(0, brands.size),
+            )
+        )
     }
     var stopping by remember { mutableStateOf(false) }
     var additionalPatterns by rememberSaveable { mutableStateOf(additionalPatternsDefault) }
@@ -167,7 +177,10 @@ fun RepetitiveScreen(
                     choices = state.choices,
                     selectedPosition = state.selectedPosition,
                     enabled = true,
-                    onSelected = { state = state.copy(selectedPosition = it) },
+                    onSelected = {
+                        selectedPosition = it
+                        state = state.copy(selectedPosition = it)
+                    },
                 )
 
                 Row(verticalAlignment = Alignment.CenterVertically) {
