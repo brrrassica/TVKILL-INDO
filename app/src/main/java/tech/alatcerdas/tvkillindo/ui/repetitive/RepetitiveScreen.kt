@@ -207,8 +207,13 @@ fun RepetitiveScreen(
                                     delayMillis = delayMillis,
                                 ) ?: RepetitiveOutcome.Stopped(0)
                             }
-                            nextOutcomeId += 1
-                            pendingOutcome = PendingTransmissionOutcome(nextOutcomeId, outcome)
+                            // A double-start race loser must not surface a
+                            // spurious "stopped" snackbar while the first
+                            // loop is still running (issue #52).
+                            if (outcome != RepetitiveOutcome.AlreadyRunning) {
+                                nextOutcomeId += 1
+                                pendingOutcome = PendingTransmissionOutcome(nextOutcomeId, outcome)
+                            }
                         }
                     },
                     colors = ButtonDefaults.buttonColors(
@@ -295,6 +300,9 @@ private fun RepetitiveOutcome.messageRes(): Int = when (this) {
     is RepetitiveOutcome.NoPatterns -> R.string.brand_list_no_pattern
     is RepetitiveOutcome.TransportUnavailable -> R.string.brand_list_transport_unavailable
     is RepetitiveOutcome.Error -> R.string.brand_list_send_failed
+    // Never shown (the screen skips the snackbar for this outcome); the
+    // running string is the honest fallback for exhaustiveness.
+    RepetitiveOutcome.AlreadyRunning -> R.string.mode_running
 }
 
 @Composable

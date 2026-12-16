@@ -52,6 +52,13 @@ sealed interface UniversalOutcome {
     /** The user cancelled mid-sequence; [steps] patterns were already sent. */
     data class Cancelled(val steps: Int) : UniversalOutcome
 
+    /**
+     * A run is already in progress, so this call did not start a new one
+     * (double-start race). Not an error and not a cancellation: the UI stays
+     * silent while the first run keeps transmitting (issue #52).
+     */
+    data object AlreadyRunning : UniversalOutcome
+
     /** [TvTransport.send] failed on a pattern. */
     data class Error(val message: String, val steps: Int) : UniversalOutcome
 }
@@ -110,7 +117,7 @@ class UniversalTransmissionController(
         delayMillis: Long,
         onProgress: (sent: Int, total: Int) -> Unit = { _, _ -> },
     ): UniversalOutcome {
-        if (!running.compareAndSet(false, true)) return UniversalOutcome.Cancelled(0)
+        if (!running.compareAndSet(false, true)) return UniversalOutcome.AlreadyRunning
         try {
             val steps = UniversalSequence.build(brands, additionalPatterns)
             _runState.value = UniversalRunState(running = true, sent = 0, total = steps.size)
@@ -155,7 +162,7 @@ class UniversalTransmissionController(
         delayMillis: Long,
         onProgress: (sent: Int, total: Int) -> Unit = { _, _ -> },
     ): UniversalOutcome {
-        if (!running.compareAndSet(false, true)) return UniversalOutcome.Cancelled(0)
+        if (!running.compareAndSet(false, true)) return UniversalOutcome.AlreadyRunning
         try {
             val steps = UniversalSequence.muteSequence(brands)
             _runState.value = UniversalRunState(running = true, sent = 0, total = steps.size)
