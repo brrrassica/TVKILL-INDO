@@ -43,6 +43,13 @@ sealed interface RepetitiveOutcome {
     /** The user stopped the mode after [rounds] completed rounds. */
     data class Stopped(val rounds: Int) : RepetitiveOutcome
 
+    /**
+     * A loop is already running, so this call did not start a new one
+     * (double-start race). Not an error and not a stop: the UI stays silent
+     * while the first loop keeps running (issue #52).
+     */
+    data object AlreadyRunning : RepetitiveOutcome
+
     /** The selection produced no eligible patterns (should not happen). */
     data object NoPatterns : RepetitiveOutcome
 
@@ -113,7 +120,7 @@ class RepetitiveTransmissionController(
         delayMillis: Long,
         onRound: (rounds: Int) -> Unit = {},
     ): RepetitiveOutcome {
-        if (!running.compareAndSet(false, true)) return RepetitiveOutcome.Stopped(0)
+        if (!running.compareAndSet(false, true)) return RepetitiveOutcome.AlreadyRunning
         try {
             _runState.value = RepetitiveRunState(running = true, rounds = 0)
             val steps = UniversalSequence.build(brands, additionalPatterns)

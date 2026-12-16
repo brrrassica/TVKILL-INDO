@@ -165,8 +165,13 @@ fun UniversalScreen(
                                     delayMillis = delayMillis,
                                 ) ?: UniversalOutcome.Completed(0)
                             }
-                            nextOutcomeId += 1
-                            pendingOutcome = PendingTransmissionOutcome(nextOutcomeId, outcome)
+                            // A double-start race loser must not surface a
+                            // spurious "cancelled" snackbar while the first
+                            // run is still transmitting (issue #52).
+                            if (outcome != UniversalOutcome.AlreadyRunning) {
+                                nextOutcomeId += 1
+                                pendingOutcome = PendingTransmissionOutcome(nextOutcomeId, outcome)
+                            }
                         }
                     },
                     colors = ButtonDefaults.buttonColors(
@@ -196,8 +201,13 @@ fun UniversalScreen(
                                     delayMillis = delayMillis,
                                 ) ?: UniversalOutcome.Completed(0)
                             }
-                            nextOutcomeId += 1
-                            pendingOutcome = PendingTransmissionOutcome(nextOutcomeId, outcome)
+                            // A double-start race loser must not surface a
+                            // spurious "cancelled" snackbar while the first
+                            // run is still transmitting (issue #52).
+                            if (outcome != UniversalOutcome.AlreadyRunning) {
+                                nextOutcomeId += 1
+                                pendingOutcome = PendingTransmissionOutcome(nextOutcomeId, outcome)
+                            }
                         }
                     },
                     colors = ButtonDefaults.outlinedButtonColors(
@@ -238,6 +248,9 @@ private fun UniversalOutcome.messageRes(): Int = when (this) {
     is UniversalOutcome.TransportUnavailable -> R.string.brand_list_transport_unavailable
     is UniversalOutcome.Cancelled -> R.string.universal_cancelled
     is UniversalOutcome.Error -> R.string.brand_list_send_failed
+    // Never shown (screens skip the snackbar for this outcome); the
+    // in-progress string is the honest fallback for exhaustiveness.
+    UniversalOutcome.AlreadyRunning -> R.string.pd_transmission_in_progress
 }
 
 @Composable

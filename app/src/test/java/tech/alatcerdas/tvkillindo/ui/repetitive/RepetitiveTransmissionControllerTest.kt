@@ -170,6 +170,51 @@ class RepetitiveTransmissionControllerTest {
     }
 
     @Test
+    fun secondTransmitWhileLoopRunningReturnsAlreadyRunning() {
+        // issue #52: the double-start loser must not report Stopped(0)
+        // while the first loop is still running.
+        val sendStarted = CountDownLatch(1)
+        val allowReturn = CountDownLatch(1)
+        val transport = object : TvTransport {
+            val sent = mutableListOf<IrPattern>()
+            override val id: String = "fake"
+            override val displayName: String = "Fake"
+            override fun isAvailable(): Boolean = true
+            override fun send(pattern: IrPattern): Result<Unit> {
+                sent += pattern
+                sendStarted.countDown()
+                allowReturn.await(5, TimeUnit.SECONDS)
+                return Result.success(Unit)
+            }
+        }
+        val controller = RepetitiveTransmissionController(transport)
+
+        val worker = Thread {
+            controller.transmit(
+                listOf(brand("samsung", powerOff())),
+                additionalPatterns = false,
+                delayMillis = 0,
+            )
+        }
+        worker.start()
+        assertTrue(sendStarted.await(5, TimeUnit.SECONDS))
+
+        assertEquals(
+            RepetitiveOutcome.AlreadyRunning,
+            controller.transmit(
+                listOf(brand("sony", powerOff())),
+                additionalPatterns = false,
+                delayMillis = 0,
+            ),
+        )
+        assertEquals(1, transport.sent.size)
+
+        controller.cancel()
+        allowReturn.countDown()
+        worker.join(5000)
+    }
+
+    @Test
     fun runStateStartsIdle() {
         val controller = RepetitiveTransmissionController(FakeTransport())
 
