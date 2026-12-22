@@ -34,12 +34,16 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import tech.alatcerdas.tvkillindo.R
 import tech.alatcerdas.tvkillindo.domain.Brand
 import tech.alatcerdas.tvkillindo.domain.IrPattern
@@ -70,6 +74,9 @@ fun BrandListScreen(
     var region by rememberSaveable { mutableStateOf(RegionFilter.ALL) }
     val state = BrandListState(query = query, selectedRegion = region)
     val snackbarHostState = remember { SnackbarHostState() }
+    // Scope for launching IR transmissions on Dispatchers.IO so a blocking
+    // ConsumerIrManager burst never freezes the UI thread (issue #55).
+    val scope = rememberCoroutineScope()
 
     // Latest outcome is held in state so the resource is resolved via
     // stringResource() (composition-safe, lint-approved), then shown once
@@ -137,17 +144,30 @@ fun BrandListScreen(
                             brand = brand,
                             showMute = showMute,
                             onBrandClick = { brand ->
-                                val outcome = controller?.transmit(brand)
-                                if (outcome != null) {
-                                    nextOutcomeId += 1
-                                    pendingOutcome = PendingTransmissionOutcome(nextOutcomeId, outcome)
+                                // IR bursts block until emitted, so run the
+                                // transmit off the main thread like the
+                                // sibling screens (issue #55).
+                                scope.launch {
+                                    val outcome = withContext(Dispatchers.IO) {
+                                        controller?.transmit(brand)
+                                    }
+                                    if (outcome != null) {
+                                        nextOutcomeId += 1
+                                        pendingOutcome = PendingTransmissionOutcome(nextOutcomeId, outcome)
+                                    }
                                 }
                             },
                             onMuteClick = { brand ->
-                                val outcome = controller?.transmitMute(brand)
-                                if (outcome != null) {
-                                    nextOutcomeId += 1
-                                    pendingOutcome = PendingTransmissionOutcome(nextOutcomeId, outcome)
+                                // Same off-main-thread dispatch as the power
+                                // tap above (issue #55).
+                                scope.launch {
+                                    val outcome = withContext(Dispatchers.IO) {
+                                        controller?.transmitMute(brand)
+                                    }
+                                    if (outcome != null) {
+                                        nextOutcomeId += 1
+                                        pendingOutcome = PendingTransmissionOutcome(nextOutcomeId, outcome)
+                                    }
                                 }
                             },
                         )
