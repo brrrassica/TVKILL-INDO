@@ -82,6 +82,13 @@ class UniversalTransmissionController(
     private val cancelFlag = AtomicBoolean(false)
     private val running = AtomicBoolean(false)
 
+    /**
+     * Worker thread of the current run, so [cancel] can interrupt an
+     * in-flight inter-pattern delay instead of waiting it out (issue #56).
+     * Null whenever no run is in progress.
+     */
+    @Volatile private var workerThread: Thread? = null
+
     private val _runState = MutableStateFlow(UniversalRunState())
 
     /**
@@ -91,9 +98,16 @@ class UniversalTransmissionController(
      */
     val runState: StateFlow<UniversalRunState> = _runState.asStateFlow()
 
-    /** Requests cancellation of the currently running sequence (if any). */
+    /**
+     * Requests cancellation of the currently running sequence (if any).
+     * Also interrupts the worker thread so an in-flight inter-pattern delay
+     * sleep ends immediately instead of elapsing fully before the flag is
+     * checked (issue #56); the sleep's [InterruptedException] handler maps
+     * the interrupt to `Cancelled`, so the outcome semantics are unchanged.
+     */
     fun cancel() {
         cancelFlag.set(true)
+        workerThread?.interrupt()
     }
 
     /**
@@ -118,6 +132,12 @@ class UniversalTransmissionController(
         onProgress: (sent: Int, total: Int) -> Unit = { _, _ -> },
     ): UniversalOutcome {
         if (!running.compareAndSet(false, true)) return UniversalOutcome.AlreadyRunning
+        // Record the worker so cancel() can interrupt an in-flight delay
+        // sleep instead of waiting it out (issue #56), and clear any stray
+        // interrupt flag left on this pooled worker thread by an earlier
+        // cancellation so it cannot abort this run.
+        workerThread = Thread.currentThread()
+        Thread.interrupted()
         try {
             val steps = UniversalSequence.build(brands, additionalPatterns)
             _runState.value = UniversalRunState(running = true, sent = 0, total = steps.size)
@@ -128,14 +148,25 @@ class UniversalTransmissionController(
             onProgress(0, steps.size)
             for (step in steps) {
                 if (cancelFlag.get() || isCancelled()) return UniversalOutcome.Cancelled(sent)
-                transport.send(step.pattern).fold(
-                    onSuccess = {
-                        sent++
-                        onProgress(sent, steps.size)
-                        _runState.value = UniversalRunState(running = true, sent = sent, total = steps.size)
-                    },
-                    onFailure = { return UniversalOutcome.Error(it.message ?: it.javaClass.simpleName, sent) },
-                )
+                // An interrupt delivered while the transport is emitting
+                // (cancel() racing a blocking send on an interruptible
+                // transport) is a cancellation, not a transmission failure.
+                try {
+                    transport.send(step.pattern).fold(
+                        onSuccess = {
+                            sent++
+                            onProgress(sent, steps.size)
+                            _runState.value = UniversalRunState(running = true, sent = sent, total = steps.size)
+                        },
+                        onFailure = { return UniversalOutcome.Error(it.message ?: it.javaClass.simpleName, sent) },
+                    )
+                } catch (_: InterruptedException) {
+                    // The interrupt was injected by cancel(); the cancel flag
+                    // already records the cancellation, so consume the
+                    // interrupt rather than re-set it on the pooled worker
+                    // thread (a stray flag would break later blocking tasks).
+                    return UniversalOutcome.Cancelled(sent)
+                }
                 if (delayMillis > 0) {
                     try {
                         Thread.sleep(delayMillis)
@@ -147,8 +178,15 @@ class UniversalTransmissionController(
             }
             return UniversalOutcome.Completed(sent)
         } finally {
-            running.set(false)
+            workerThread = null
+            // Publish idle BEFORE releasing the gate (issue #54): while the
+            // gate is still held, no newer run can have taken over _runState,
+            // so this write cannot clobber a concurrent run's live state.
+            // Releasing the gate first would let run B start and publish
+            // running=true between the two writes, and this teardown would
+            // then flip the UI to idle while B is still transmitting.
             _runState.value = _runState.value.copy(running = false)
+            running.set(false)
         }
     }
 
@@ -163,6 +201,12 @@ class UniversalTransmissionController(
         onProgress: (sent: Int, total: Int) -> Unit = { _, _ -> },
     ): UniversalOutcome {
         if (!running.compareAndSet(false, true)) return UniversalOutcome.AlreadyRunning
+        // Record the worker so cancel() can interrupt an in-flight delay
+        // sleep instead of waiting it out (issue #56), and clear any stray
+        // interrupt flag left on this pooled worker thread by an earlier
+        // cancellation so it cannot abort this run.
+        workerThread = Thread.currentThread()
+        Thread.interrupted()
         try {
             val steps = UniversalSequence.muteSequence(brands)
             _runState.value = UniversalRunState(running = true, sent = 0, total = steps.size)
@@ -173,14 +217,25 @@ class UniversalTransmissionController(
             onProgress(0, steps.size)
             for (step in steps) {
                 if (cancelFlag.get() || isCancelled()) return UniversalOutcome.Cancelled(sent)
-                transport.send(step.pattern).fold(
-                    onSuccess = {
-                        sent++
-                        onProgress(sent, steps.size)
-                        _runState.value = UniversalRunState(running = true, sent = sent, total = steps.size)
-                    },
-                    onFailure = { return UniversalOutcome.Error(it.message ?: it.javaClass.simpleName, sent) },
-                )
+                // An interrupt delivered while the transport is emitting
+                // (cancel() racing a blocking send on an interruptible
+                // transport) is a cancellation, not a transmission failure.
+                try {
+                    transport.send(step.pattern).fold(
+                        onSuccess = {
+                            sent++
+                            onProgress(sent, steps.size)
+                            _runState.value = UniversalRunState(running = true, sent = sent, total = steps.size)
+                        },
+                        onFailure = { return UniversalOutcome.Error(it.message ?: it.javaClass.simpleName, sent) },
+                    )
+                } catch (_: InterruptedException) {
+                    // The interrupt was injected by cancel(); the cancel flag
+                    // already records the cancellation, so consume the
+                    // interrupt rather than re-set it on the pooled worker
+                    // thread (a stray flag would break later blocking tasks).
+                    return UniversalOutcome.Cancelled(sent)
+                }
                 if (delayMillis > 0) {
                     try {
                         Thread.sleep(delayMillis)
@@ -192,8 +247,15 @@ class UniversalTransmissionController(
             }
             return UniversalOutcome.Completed(sent)
         } finally {
-            running.set(false)
+            workerThread = null
+            // Publish idle BEFORE releasing the gate (issue #54): while the
+            // gate is still held, no newer run can have taken over _runState,
+            // so this write cannot clobber a concurrent run's live state.
+            // Releasing the gate first would let run B start and publish
+            // running=true between the two writes, and this teardown would
+            // then flip the UI to idle while B is still transmitting.
             _runState.value = _runState.value.copy(running = false)
+            running.set(false)
         }
     }
 

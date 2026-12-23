@@ -240,6 +240,43 @@ class UniversalTransmissionControllerTest {
     }
 
     @Test
+    fun cancelInterruptsInterPatternDelayInsteadOfWaitingItOut() {
+        // issue #56: cancel() must interrupt the worker's delay sleep so the
+        // run reports Cancelled promptly instead of after the full delay.
+        val firstSendStarted = CountDownLatch(1)
+        val transport = object : TvTransport {
+            val sent = mutableListOf<IrPattern>()
+            override val id: String = "fake"
+            override val displayName: String = "Fake"
+            override fun isAvailable(): Boolean = true
+            override fun send(pattern: IrPattern): Result<Unit> {
+                sent += pattern
+                firstSendStarted.countDown()
+                return Result.success(Unit)
+            }
+        }
+        val controller = UniversalTransmissionController(transport)
+        val canceller = Thread {
+            assertTrue(firstSendStarted.await(5, TimeUnit.SECONDS))
+            controller.cancel()
+        }
+        canceller.start()
+
+        val startNanos = System.nanoTime()
+        val outcome = controller.transmit(
+            listOf(brand("samsung", powerOff()), brand("sony", powerOff())),
+            additionalPatterns = false,
+            delayMillis = 60_000,
+        )
+        val elapsedMillis = (System.nanoTime() - startNanos) / 1_000_000
+        canceller.join(5000)
+
+        assertEquals(UniversalOutcome.Cancelled(1), outcome)
+        assertTrue("cancel took ${elapsedMillis}ms", elapsedMillis < 10_000)
+        assertEquals(1, transport.sent.size)
+    }
+
+    @Test
     fun resetClearsPreviousCancel() {
         val transport = FakeTransport()
         val controller = UniversalTransmissionController(transport)
