@@ -11,4 +11,5 @@
     <!-- Add translated <string name="..."> entries here. -->
     <string name="toast_notification_permission_denied">Notification permission is needed to show the stop button while transmitting in the background.</string>
     <string name="allBrands">Semua Merek</string>
+    <string name="brand_list_already_running">Transmisi lain sedang berjalan — tunggu sampai selesai.</string>
 </resources>

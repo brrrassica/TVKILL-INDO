@@ -98,6 +98,7 @@
     <string name="brand_list_no_pattern">No power-off signal available for this brand yet.</string>
     <string name="brand_list_transport_unavailable">This device has no IR blaster.</string>
     <string name="brand_list_send_failed">Sending the signal failed.</string>
+    <string name="brand_list_already_running">A transmission is already running — wait for it to finish.</string>
 
     <string name="region_filter_all">All</string>
     <string name="region_filter_premium">Premium</string>

@@ -23,6 +23,8 @@ import tech.alatcerdas.tvkillindo.domain.Brand
 import tech.alatcerdas.tvkillindo.domain.IrPattern
 import tech.alatcerdas.tvkillindo.domain.IrPattern.Confidence
 import tech.alatcerdas.tvkillindo.transport.TvTransport
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 class BrandTransmissionControllerTest {
 
@@ -104,6 +106,57 @@ class BrandTransmissionControllerTest {
         assertTrue(outcome is TransmissionOutcome.Error)
         assertEquals("boom", (outcome as TransmissionOutcome.Error).message)
         assertEquals(powerOffPattern(Confidence.VERIFIED), transport.sent)
+    }
+
+    /** Transport that blocks in send() until released, to hold the gate. */
+    private class BlockingTransport : TvTransport {
+        val sent = mutableListOf<IrPattern>()
+        val sendStarted = CountDownLatch(1)
+        val allowReturn = CountDownLatch(1)
+
+        override val id: String = "fake"
+        override val displayName: String = "Fake"
+
+        override fun isAvailable(): Boolean = true
+
+        override fun send(pattern: IrPattern): Result<Unit> {
+            sent += pattern
+            sendStarted.countDown()
+            allowReturn.await(5, TimeUnit.SECONDS)
+            return Result.success(Unit)
+        }
+    }
+
+    @Test
+    fun secondTapWhileFirstIsRunningReportsAlreadyRunning() {
+        val transport = BlockingTransport()
+        val controller = BrandTransmissionController(transport)
+        val brand = brand(powerOffPattern(Confidence.IMPORTED))
+
+        val worker = Thread { controller.transmit(brand) }
+        worker.start()
+
+        assertTrue(transport.sendStarted.await(5, TimeUnit.SECONDS))
+        assertEquals(TransmissionOutcome.AlreadyRunning, controller.transmit(brand))
+        assertEquals(TransmissionOutcome.AlreadyRunning, controller.transmitMute(brand))
+
+        transport.allowReturn.countDown()
+        worker.join(5000)
+
+        // The gate is released once the burst returns: the next tap works.
+        assertEquals(TransmissionOutcome.Sent, controller.transmit(brand))
+        assertEquals(2, transport.sent.size)
+    }
+
+    @Test
+    fun gateIsReleasedWhenTransportFails() {
+        val transport = FakeTransport(result = Result.failure(IllegalStateException("boom")))
+        val controller = BrandTransmissionController(transport)
+        val brand = brand(powerOffPattern(Confidence.IMPORTED))
+
+        assertEquals(TransmissionOutcome.Error("boom"), controller.transmit(brand))
+        // A failed send must not leave the gate held.
+        assertEquals(TransmissionOutcome.Sent, controller.transmit(brand))
     }
 
     private fun mutePattern(confidence: Confidence) = IrPattern(

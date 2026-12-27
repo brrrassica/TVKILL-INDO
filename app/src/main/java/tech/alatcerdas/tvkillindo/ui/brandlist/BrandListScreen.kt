@@ -259,6 +259,7 @@ private fun TransmissionOutcome.messageRes(): Int = when (this) {
     TransmissionOutcome.Sent -> R.string.brand_list_sent
     TransmissionOutcome.NoPattern -> R.string.brand_list_no_pattern
     TransmissionOutcome.TransportUnavailable -> R.string.brand_list_transport_unavailable
+    TransmissionOutcome.AlreadyRunning -> R.string.brand_list_already_running
     is TransmissionOutcome.Error -> R.string.brand_list_send_failed
 }
 

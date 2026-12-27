@@ -16,6 +16,7 @@
  */
 package tech.alatcerdas.tvkillindo.ui.brandlist
 
+import java.util.concurrent.atomic.AtomicBoolean
 import tech.alatcerdas.tvkillindo.domain.Brand
 import tech.alatcerdas.tvkillindo.domain.IrPattern
 import tech.alatcerdas.tvkillindo.domain.selectMutePattern
@@ -37,6 +38,12 @@ sealed interface TransmissionOutcome {
     /** The transport cannot work on this device (no IR blaster). */
     data object TransportUnavailable : TransmissionOutcome
 
+    /**
+     * A transmission is already in progress, so the new burst was not
+     * started (issue #58): rapid taps must not interleave IR bursts.
+     */
+    data object AlreadyRunning : TransmissionOutcome
+
     /** [TvTransport.send] failed. */
     data class Error(val message: String) : TransmissionOutcome
 }
@@ -49,6 +56,11 @@ sealed interface TransmissionOutcome {
  * stays unit-testable.
  */
 class BrandTransmissionController(private val transport: TvTransport) {
+
+    // Atomic running gate, matching the universal/repetitive controllers:
+    // rapid power/mute taps must not interleave bursts on the IR hardware
+    // (issue #58).
+    private val running = AtomicBoolean(false)
 
     fun transmit(brand: Brand): TransmissionOutcome =
         transmitPattern(brand, selectPowerOffPattern(brand))
@@ -64,12 +76,19 @@ class BrandTransmissionController(private val transport: TvTransport) {
         brand: Brand,
         pattern: IrPattern?,
     ): TransmissionOutcome {
-        val selected = pattern ?: return TransmissionOutcome.NoPattern
-        if (!transport.isAvailable()) return TransmissionOutcome.TransportUnavailable
+        // Acquire the gate before any short-circuit so an in-flight burst is
+        // never overlapped, even by a tap on a pattern-less brand.
+        if (!running.compareAndSet(false, true)) return TransmissionOutcome.AlreadyRunning
+        try {
+            val selected = pattern ?: return TransmissionOutcome.NoPattern
+            if (!transport.isAvailable()) return TransmissionOutcome.TransportUnavailable
 
-        return transport.send(selected).fold(
-            onSuccess = { TransmissionOutcome.Sent },
-            onFailure = { TransmissionOutcome.Error(it.message ?: it.javaClass.simpleName) },
-        )
+            return transport.send(selected).fold(
+                onSuccess = { TransmissionOutcome.Sent },
+                onFailure = { TransmissionOutcome.Error(it.message ?: it.javaClass.simpleName) },
+            )
+        } finally {
+            running.set(false)
+        }
     }
 }
