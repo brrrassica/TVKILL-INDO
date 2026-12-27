@@ -31,12 +31,16 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusState
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -48,8 +52,9 @@ import tech.alatcerdas.tvkillindo.ui.theme.TvkillIndoTheme
 /**
  * Settings Compose screen (M3 slice): mirrors the legacy `preferences.xml`
  * surface with the toggles and delay the Compose shell actually consumes.
- * Edits go through [SettingsController], which persists immediately — the
- * Compose-side fix for upstream issue #52.
+ * Toggles go through [SettingsController] and persist immediately; the delay
+ * field keeps a local editing buffer and persists on focus loss, so typing is
+ * never clobbered mid-edit (the Compose-side fix for upstream issue #52).
  *
  * The screen is stateless apart from the delay text field's local editing
  * buffer; everything else is driven by [SettingsController.state].
@@ -61,9 +66,26 @@ fun SettingsScreen(
     onChanged: () -> Unit = {},
 ) {
     var state by remember { mutableStateOf(controller.state) }
-    // Local buffer so the user can clear/edit the field without persisting
-    // intermediate empty values on every keystroke.
+    // Local buffer and sole source of truth while the field is focused: the
+    // user's in-progress text is never replaced by the normalized stored
+    // value (which reset the cursor on every keystroke), and nothing is
+    // written to SharedPreferences per keypress (issue #60). The edit is
+    // normalized and persisted when focus leaves the field.
     var delayEditing by remember(state.delayText) { mutableStateOf(state.delayText) }
+    var delayFocused by remember { mutableStateOf(false) }
+
+    // Focus loss normally fires before the composable leaves composition,
+    // but a tab switch can dispose a focused field without a focus event
+    // reaching this handler first — persist the buffer on disposal too.
+    val latestDelayEditing by rememberUpdatedState(delayEditing)
+    DisposableEffect(Unit) {
+        onDispose {
+            if (delayFocused) {
+                controller.applyDelayInput(latestDelayEditing)
+                onChanged()
+            }
+        }
+    }
 
     Column(
         modifier = modifier
@@ -87,12 +109,20 @@ fun SettingsScreen(
             title = stringResource(R.string.delay),
             summary = stringResource(R.string.delay_summary),
             value = delayEditing,
-            onValueChange = { raw ->
-                delayEditing = raw
-                controller.applyDelayInput(raw)
-                state = controller.state
-                delayEditing = state.delayText
-                onChanged()
+            // While focused this is the only state change: no normalization,
+            // no persistence, no cursor reset (issue #60).
+            onValueChange = { raw -> delayEditing = raw },
+            onFocusChanged = { focusState ->
+                val wasFocused = delayFocused
+                delayFocused = focusState.isFocused
+                if (wasFocused && !focusState.isFocused) {
+                    // Commit once per completed edit: normalize, persist,
+                    // resync the buffer with the stored value, and notify.
+                    controller.applyDelayInput(delayEditing)
+                    state = controller.state
+                    delayEditing = state.delayText
+                    onChanged()
+                }
             },
         )
 
@@ -161,6 +191,7 @@ private fun DelayRow(
     summary: String,
     value: String,
     onValueChange: (String) -> Unit,
+    onFocusChanged: (FocusState) -> Unit,
 ) {
     Row(
         modifier = Modifier
@@ -183,6 +214,7 @@ private fun DelayRow(
             singleLine = true,
             modifier = Modifier
                 .width(96.dp)
+                .onFocusChanged(onFocusChanged)
                 .semantics { contentDescription = title },
         )
     }
