@@ -4,7 +4,10 @@
 
 Categories:
   - System
-License: GPL-3.0-only
+# The sources are granted "GPLv3 or any later version" (see the file headers,
+# e.g. TransmitService.kt, and LegacyCatalog.kt's LICENSE constant), so the
+# metadata must carry the -or-later form, not GPL-3.0-only (issue #62).
+License: GPL-3.0-or-later
 AuthorName: TVKILL-INDO contributors
 AuthorEmail: TODO
 SourceCode: https://github.com/brrrassica/TVKILL-INDO
