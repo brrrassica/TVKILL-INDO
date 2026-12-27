@@ -20,6 +20,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 import tech.alatcerdas.tvkillindo.domain.Brand
 import tech.alatcerdas.tvkillindo.domain.UniversalSequence
 import tech.alatcerdas.tvkillindo.transport.TvTransport
@@ -34,6 +35,14 @@ data class RepetitiveRunState(
     val running: Boolean = false,
     val rounds: Int = 0,
 )
+
+/**
+ * A finished-run outcome tagged with a unique id, so the screen can show a
+ * snackbar for every run — including runs whose composing scope was cancelled
+ * by a tab switch before the result could be delivered (issue #59). The id
+ * makes consecutive identical outcomes re-emit instead of being a no-op.
+ */
+data class RepetitiveOutcomeEvent(val id: Long, val outcome: RepetitiveOutcome)
 
 /**
  * Outcome of a repetitive-mode run from the Compose screen. Repetitive mode
@@ -102,6 +111,29 @@ class RepetitiveTransmissionController(
      */
     val runState: StateFlow<RepetitiveRunState> = _runState.asStateFlow()
 
+    private val outcomeCounter = AtomicLong(0L)
+    private val _outcomeEvent = MutableStateFlow<RepetitiveOutcomeEvent?>(null)
+
+    /**
+     * Latest finished-run outcome, published from the loop itself (not the
+     * caller's coroutine), so a result still reaches the UI when the screen's
+     * composition scope was cancelled mid-run by a tab switch (issue #59).
+     */
+    val outcomeEvent: StateFlow<RepetitiveOutcomeEvent?> = _outcomeEvent.asStateFlow()
+
+    /**
+     * Marks the outcome event with [id] as shown, so returning to the screen
+     * does not repeat an already-displayed snackbar. Ignored when a newer
+     * event has replaced it.
+     */
+    fun consumeOutcome(id: Long) {
+        if (_outcomeEvent.value?.id == id) _outcomeEvent.value = null
+    }
+
+    private fun publishOutcome(outcome: RepetitiveOutcome) {
+        _outcomeEvent.value = RepetitiveOutcomeEvent(outcomeCounter.incrementAndGet(), outcome)
+    }
+
     /**
      * Requests cancellation of the currently running loop (if any). Also
      * interrupts the worker thread so an in-flight inter-pattern delay sleep
@@ -143,48 +175,10 @@ class RepetitiveTransmissionController(
         Thread.interrupted()
         try {
             _runState.value = RepetitiveRunState(running = true, rounds = 0)
-            val steps = UniversalSequence.build(brands, additionalPatterns)
-            if (steps.isEmpty()) return RepetitiveOutcome.NoPatterns
-            if (!transport.isAvailable()) return RepetitiveOutcome.TransportUnavailable
-
-            var rounds = 0
-            while (true) {
-                for (step in steps) {
-                    if (cancelFlag.get() || isCancelled()) return RepetitiveOutcome.Stopped(rounds)
-                    // An interrupt delivered while the transport is emitting
-                    // (cancel() racing a blocking send on an interruptible
-                    // transport) is a cancellation, not a transmission failure.
-                    try {
-                        transport.send(step.pattern).fold(
-                            onSuccess = {},
-                            onFailure = {
-                                return RepetitiveOutcome.Error(
-                                    it.message ?: it.javaClass.simpleName,
-                                    rounds,
-                                )
-                            },
-                        )
-                    } catch (_: InterruptedException) {
-                        // The interrupt was injected by cancel(); the cancel
-                        // flag already records the cancellation, so consume
-                        // the interrupt rather than re-set it on the pooled
-                        // worker thread (a stray flag would break later
-                        // blocking tasks).
-                        return RepetitiveOutcome.Stopped(rounds)
-                    }
-                    if (delayMillis > 0) {
-                        try {
-                            Thread.sleep(delayMillis)
-                        } catch (_: InterruptedException) {
-                            Thread.currentThread().interrupt()
-                            return RepetitiveOutcome.Stopped(rounds)
-                        }
-                    }
-                }
-                rounds++
-                onRound(rounds)
-                _runState.value = RepetitiveRunState(running = true, rounds = rounds)
-            }
+            // Published while the gate is still held, before the finally
+            // releases it, so no later run can interleave a stale event.
+            return runLoop(brands, additionalPatterns, delayMillis, onRound)
+                .also(::publishOutcome)
         } finally {
             workerThread = null
             // Publish idle BEFORE releasing the gate (issue #54): while the
@@ -195,6 +189,56 @@ class RepetitiveTransmissionController(
             // then flip the UI to idle while B is still looping.
             _runState.value = _runState.value.copy(running = false)
             running.set(false)
+        }
+    }
+
+    private fun runLoop(
+        brands: List<Brand>,
+        additionalPatterns: Boolean,
+        delayMillis: Long,
+        onRound: (rounds: Int) -> Unit,
+    ): RepetitiveOutcome {
+        val steps = UniversalSequence.build(brands, additionalPatterns)
+        if (steps.isEmpty()) return RepetitiveOutcome.NoPatterns
+        if (!transport.isAvailable()) return RepetitiveOutcome.TransportUnavailable
+
+        var rounds = 0
+        while (true) {
+            for (step in steps) {
+                if (cancelFlag.get() || isCancelled()) return RepetitiveOutcome.Stopped(rounds)
+                // An interrupt delivered while the transport is emitting
+                // (cancel() racing a blocking send on an interruptible
+                // transport) is a cancellation, not a transmission failure.
+                try {
+                    transport.send(step.pattern).fold(
+                        onSuccess = {},
+                        onFailure = {
+                            return RepetitiveOutcome.Error(
+                                it.message ?: it.javaClass.simpleName,
+                                rounds,
+                            )
+                        },
+                    )
+                } catch (_: InterruptedException) {
+                    // The interrupt was injected by cancel(); the cancel
+                    // flag already records the cancellation, so consume
+                    // the interrupt rather than re-set it on the pooled
+                    // worker thread (a stray flag would break later
+                    // blocking tasks).
+                    return RepetitiveOutcome.Stopped(rounds)
+                }
+                if (delayMillis > 0) {
+                    try {
+                        Thread.sleep(delayMillis)
+                    } catch (_: InterruptedException) {
+                        Thread.currentThread().interrupt()
+                        return RepetitiveOutcome.Stopped(rounds)
+                    }
+                }
+            }
+            rounds++
+            onRound(rounds)
+            _runState.value = RepetitiveRunState(running = true, rounds = rounds)
         }
     }
 }

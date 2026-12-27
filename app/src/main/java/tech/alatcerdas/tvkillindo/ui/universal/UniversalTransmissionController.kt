@@ -20,8 +20,10 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 import tech.alatcerdas.tvkillindo.domain.Brand
 import tech.alatcerdas.tvkillindo.domain.UniversalSequence
+import tech.alatcerdas.tvkillindo.domain.UniversalStep
 import tech.alatcerdas.tvkillindo.transport.TvTransport
 
 /**
@@ -35,6 +37,14 @@ data class UniversalRunState(
     val sent: Int = 0,
     val total: Int = 0,
 )
+
+/**
+ * A finished-run outcome tagged with a unique id, so the screen can show a
+ * snackbar for every run — including runs whose composing scope was cancelled
+ * by a tab switch before the result could be delivered (issue #59). The id
+ * makes consecutive identical outcomes re-emit instead of being a no-op.
+ */
+data class UniversalOutcomeEvent(val id: Long, val outcome: UniversalOutcome)
 
 /**
  * Outcome of one universal-mode transmission run from the Compose screen.
@@ -98,6 +108,29 @@ class UniversalTransmissionController(
      */
     val runState: StateFlow<UniversalRunState> = _runState.asStateFlow()
 
+    private val outcomeCounter = AtomicLong(0L)
+    private val _outcomeEvent = MutableStateFlow<UniversalOutcomeEvent?>(null)
+
+    /**
+     * Latest finished-run outcome, published from the run itself (not the
+     * caller's coroutine), so a result still reaches the UI when the screen's
+     * composition scope was cancelled mid-run by a tab switch (issue #59).
+     */
+    val outcomeEvent: StateFlow<UniversalOutcomeEvent?> = _outcomeEvent.asStateFlow()
+
+    /**
+     * Marks the outcome event with [id] as shown, so returning to the screen
+     * does not repeat an already-displayed snackbar. Ignored when a newer
+     * event has replaced it.
+     */
+    fun consumeOutcome(id: Long) {
+        if (_outcomeEvent.value?.id == id) _outcomeEvent.value = null
+    }
+
+    private fun publishOutcome(outcome: UniversalOutcome) {
+        _outcomeEvent.value = UniversalOutcomeEvent(outcomeCounter.incrementAndGet(), outcome)
+    }
+
     /**
      * Requests cancellation of the currently running sequence (if any).
      * Also interrupts the worker thread so an in-flight inter-pattern delay
@@ -141,42 +174,9 @@ class UniversalTransmissionController(
         try {
             val steps = UniversalSequence.build(brands, additionalPatterns)
             _runState.value = UniversalRunState(running = true, sent = 0, total = steps.size)
-            if (steps.isEmpty()) return UniversalOutcome.NoPatterns
-            if (!transport.isAvailable()) return UniversalOutcome.TransportUnavailable
-
-            var sent = 0
-            onProgress(0, steps.size)
-            for (step in steps) {
-                if (cancelFlag.get() || isCancelled()) return UniversalOutcome.Cancelled(sent)
-                // An interrupt delivered while the transport is emitting
-                // (cancel() racing a blocking send on an interruptible
-                // transport) is a cancellation, not a transmission failure.
-                try {
-                    transport.send(step.pattern).fold(
-                        onSuccess = {
-                            sent++
-                            onProgress(sent, steps.size)
-                            _runState.value = UniversalRunState(running = true, sent = sent, total = steps.size)
-                        },
-                        onFailure = { return UniversalOutcome.Error(it.message ?: it.javaClass.simpleName, sent) },
-                    )
-                } catch (_: InterruptedException) {
-                    // The interrupt was injected by cancel(); the cancel flag
-                    // already records the cancellation, so consume the
-                    // interrupt rather than re-set it on the pooled worker
-                    // thread (a stray flag would break later blocking tasks).
-                    return UniversalOutcome.Cancelled(sent)
-                }
-                if (delayMillis > 0) {
-                    try {
-                        Thread.sleep(delayMillis)
-                    } catch (_: InterruptedException) {
-                        Thread.currentThread().interrupt()
-                        return UniversalOutcome.Cancelled(sent)
-                    }
-                }
-            }
-            return UniversalOutcome.Completed(sent)
+            // Published while the gate is still held, before the finally
+            // releases it, so no later run can interleave a stale event.
+            return sendAll(steps, delayMillis, onProgress).also(::publishOutcome)
         } finally {
             workerThread = null
             // Publish idle BEFORE releasing the gate (issue #54): while the
@@ -210,42 +210,7 @@ class UniversalTransmissionController(
         try {
             val steps = UniversalSequence.muteSequence(brands)
             _runState.value = UniversalRunState(running = true, sent = 0, total = steps.size)
-            if (steps.isEmpty()) return UniversalOutcome.NoPatterns
-            if (!transport.isAvailable()) return UniversalOutcome.TransportUnavailable
-
-            var sent = 0
-            onProgress(0, steps.size)
-            for (step in steps) {
-                if (cancelFlag.get() || isCancelled()) return UniversalOutcome.Cancelled(sent)
-                // An interrupt delivered while the transport is emitting
-                // (cancel() racing a blocking send on an interruptible
-                // transport) is a cancellation, not a transmission failure.
-                try {
-                    transport.send(step.pattern).fold(
-                        onSuccess = {
-                            sent++
-                            onProgress(sent, steps.size)
-                            _runState.value = UniversalRunState(running = true, sent = sent, total = steps.size)
-                        },
-                        onFailure = { return UniversalOutcome.Error(it.message ?: it.javaClass.simpleName, sent) },
-                    )
-                } catch (_: InterruptedException) {
-                    // The interrupt was injected by cancel(); the cancel flag
-                    // already records the cancellation, so consume the
-                    // interrupt rather than re-set it on the pooled worker
-                    // thread (a stray flag would break later blocking tasks).
-                    return UniversalOutcome.Cancelled(sent)
-                }
-                if (delayMillis > 0) {
-                    try {
-                        Thread.sleep(delayMillis)
-                    } catch (_: InterruptedException) {
-                        Thread.currentThread().interrupt()
-                        return UniversalOutcome.Cancelled(sent)
-                    }
-                }
-            }
-            return UniversalOutcome.Completed(sent)
+            return sendAll(steps, delayMillis, onProgress).also(::publishOutcome)
         } finally {
             workerThread = null
             // Publish idle BEFORE releasing the gate (issue #54): while the
@@ -257,6 +222,54 @@ class UniversalTransmissionController(
             _runState.value = _runState.value.copy(running = false)
             running.set(false)
         }
+    }
+
+    /**
+     * Shared send loop for [transmit] and [transmitMute]: short-circuits on
+     * an empty sequence or an unavailable transport, then emits each pattern,
+     * honouring the cancel gate and the inter-pattern delay.
+     */
+    private fun sendAll(
+        steps: List<UniversalStep>,
+        delayMillis: Long,
+        onProgress: (sent: Int, total: Int) -> Unit,
+    ): UniversalOutcome {
+        if (steps.isEmpty()) return UniversalOutcome.NoPatterns
+        if (!transport.isAvailable()) return UniversalOutcome.TransportUnavailable
+
+        var sent = 0
+        onProgress(0, steps.size)
+        for (step in steps) {
+            if (cancelFlag.get() || isCancelled()) return UniversalOutcome.Cancelled(sent)
+            // An interrupt delivered while the transport is emitting
+            // (cancel() racing a blocking send on an interruptible
+            // transport) is a cancellation, not a transmission failure.
+            try {
+                transport.send(step.pattern).fold(
+                    onSuccess = {
+                        sent++
+                        onProgress(sent, steps.size)
+                        _runState.value = UniversalRunState(running = true, sent = sent, total = steps.size)
+                    },
+                    onFailure = { return UniversalOutcome.Error(it.message ?: it.javaClass.simpleName, sent) },
+                )
+            } catch (_: InterruptedException) {
+                // The interrupt was injected by cancel(); the cancel flag
+                // already records the cancellation, so consume the
+                // interrupt rather than re-set it on the pooled worker
+                // thread (a stray flag would break later blocking tasks).
+                return UniversalOutcome.Cancelled(sent)
+            }
+            if (delayMillis > 0) {
+                try {
+                    Thread.sleep(delayMillis)
+                } catch (_: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                    return UniversalOutcome.Cancelled(sent)
+                }
+            }
+        }
+        return UniversalOutcome.Completed(sent)
     }
 
 }

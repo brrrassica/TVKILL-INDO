@@ -59,8 +59,6 @@ import tech.alatcerdas.tvkillindo.domain.IrPattern
 import tech.alatcerdas.tvkillindo.transport.TvTransport
 import tech.alatcerdas.tvkillindo.ui.theme.TvkillIndoTheme
 
-private data class PendingTransmissionOutcome(val id: Long, val outcome: UniversalOutcome)
-
 /**
  * Universal-mode Compose screen (M3 slice): one big button transmits a
  * power-off pattern of every brand in sequence, mirroring the legacy
@@ -91,23 +89,26 @@ fun UniversalScreen(
     // or rotating the device keeps showing the in-flight run (issue #36).
     val runState by (controller?.runState ?: remember { MutableStateFlow(UniversalRunState()) })
         .collectAsState()
-    // Latest outcome is held wrapped in a unique id so consecutive identical
-    // outcomes (e.g. two Completed(0) results) re-emit the snackbar instead
-    // of being a state no-op; the clear only drops the shown id, never a
-    // newer outcome assigned while the snackbar was visible.
-    var pendingOutcome by remember { mutableStateOf<PendingTransmissionOutcome?>(null) }
-    var nextOutcomeId by remember { mutableStateOf(0L) }
+    // Outcomes are published by the controller itself, tagged with unique
+    // ids, so a tab switch that cancels this screen's composition scope
+    // mid-run cannot swallow the result (issue #59): on return the event is
+    // still in the flow and the snackbar is shown then. A unique id makes
+    // consecutive identical outcomes (e.g. two Completed(0) results) re-emit
+    // instead of being a state no-op.
+    val outcomeEvent by (controller?.outcomeEvent ?: remember {
+        MutableStateFlow<UniversalOutcomeEvent?>(null)
+    }).collectAsState()
 
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
 
-    pendingOutcome?.let { event ->
+    outcomeEvent?.let { event ->
         val message = stringResource(event.outcome.messageRes(), event.outcome.stepsSent())
         LaunchedEffect(event.id) {
             cancelling = false
             snackbarHostState.currentSnackbarData?.dismiss()
             snackbarHostState.showSnackbar(message)
-            if (pendingOutcome?.id == event.id) pendingOutcome = null
+            controller?.consumeOutcome(event.id)
         }
     }
 
@@ -157,20 +158,16 @@ fun UniversalScreen(
                     onClick = {
                         controller?.reset()
                         cancelling = false
+                        // The outcome is published by the controller itself,
+                        // so it still reaches the UI when this scope is
+                        // cancelled by a tab switch mid-run (issue #59).
                         scope.launch {
-                            val outcome = withContext(Dispatchers.IO) {
+                            withContext(Dispatchers.IO) {
                                 controller?.transmit(
                                     brands = brands,
                                     additionalPatterns = additionalPatterns,
                                     delayMillis = delayMillis,
-                                ) ?: UniversalOutcome.Completed(0)
-                            }
-                            // A double-start race loser must not surface a
-                            // spurious "cancelled" snackbar while the first
-                            // run is still transmitting (issue #52).
-                            if (outcome != UniversalOutcome.AlreadyRunning) {
-                                nextOutcomeId += 1
-                                pendingOutcome = PendingTransmissionOutcome(nextOutcomeId, outcome)
+                                )
                             }
                         }
                     },
@@ -195,18 +192,11 @@ fun UniversalScreen(
                         controller?.reset()
                         cancelling = false
                         scope.launch {
-                            val outcome = withContext(Dispatchers.IO) {
+                            withContext(Dispatchers.IO) {
                                 controller?.transmitMute(
                                     brands = brands,
                                     delayMillis = delayMillis,
-                                ) ?: UniversalOutcome.Completed(0)
-                            }
-                            // A double-start race loser must not surface a
-                            // spurious "cancelled" snackbar while the first
-                            // run is still transmitting (issue #52).
-                            if (outcome != UniversalOutcome.AlreadyRunning) {
-                                nextOutcomeId += 1
-                                pendingOutcome = PendingTransmissionOutcome(nextOutcomeId, outcome)
+                                )
                             }
                         }
                     },

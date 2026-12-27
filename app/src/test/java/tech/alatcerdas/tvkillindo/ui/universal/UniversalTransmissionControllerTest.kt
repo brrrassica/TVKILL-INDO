@@ -421,4 +421,129 @@ class UniversalTransmissionControllerTest {
 
         assertEquals(UniversalRunState(running = false, sent = 0, total = 0), controller.runState.value)
     }
+
+    @Test
+    fun outcomeEventsArePublishedWithUniqueIdsAndConsumable() {
+        val transport = FakeTransport()
+        val controller = UniversalTransmissionController(transport)
+
+        val first = controller.transmit(listOf(brand("samsung", powerOff())), false, 0)
+        val firstEvent = controller.outcomeEvent.value
+        assertEquals(UniversalOutcome.Completed(1), first)
+        assertEquals(1L, firstEvent?.id)
+        assertEquals(first, firstEvent?.outcome)
+
+        val second = controller.transmit(listOf(brand("sony", powerOff())), false, 0)
+        val secondEvent = controller.outcomeEvent.value
+        assertEquals(2L, secondEvent?.id)
+        assertEquals(second, secondEvent?.outcome)
+
+        // Consuming a stale id is a no-op; consuming the latest clears it,
+        // so returning to the screen does not repeat the snackbar.
+        controller.consumeOutcome(firstEvent!!.id)
+        assertEquals(secondEvent, controller.outcomeEvent.value)
+        controller.consumeOutcome(secondEvent!!.id)
+        assertEquals(null, controller.outcomeEvent.value)
+    }
+
+    @Test
+    fun doubleStartDoesNotPublishAnEventForTheRefusedRun() {
+        val sendStarted = CountDownLatch(1)
+        val allowReturn = CountDownLatch(1)
+        val transport = object : TvTransport {
+            val sent = mutableListOf<IrPattern>()
+            override val id: String = "fake"
+            override val displayName: String = "Fake"
+            override fun isAvailable(): Boolean = true
+            override fun send(pattern: IrPattern): Result<Unit> {
+                sent += pattern
+                sendStarted.countDown()
+                allowReturn.await(5, TimeUnit.SECONDS)
+                return Result.success(Unit)
+            }
+        }
+        val controller = UniversalTransmissionController(transport)
+
+        val worker = Thread {
+            controller.transmit(listOf(brand("samsung", powerOff())), false, 0)
+        }
+        worker.start()
+
+        assertTrue(sendStarted.await(5, TimeUnit.SECONDS))
+        assertEquals(UniversalOutcome.AlreadyRunning, controller.transmit(listOf(brand("sony", powerOff())), false, 0))
+        // The refused run publishes nothing: the event flow stays empty so
+        // no spurious snackbar fires for it (issue #52 semantics).
+        assertEquals(null, controller.outcomeEvent.value)
+
+        allowReturn.countDown()
+        worker.join(5000)
+        assertEquals(UniversalOutcome.Completed(1), controller.outcomeEvent.value?.outcome)
+```
+I need to close the test properly. Let me append it before the final `}`.</think><tool_call>edit<arg_key>newString</arg_key><arg_value>    @Test
+    fun runStateStartsIdle() {
+        val controller = UniversalTransmissionController(FakeTransport())
+
+        assertEquals(UniversalRunState(running = false, sent = 0, total = 0), controller.runState.value)
+    }
+
+    @Test
+    fun outcomeEventsArePublishedWithUniqueIdsAndConsumable() {
+        val transport = FakeTransport()
+        val controller = UniversalTransmissionController(transport)
+
+        val first = controller.transmit(listOf(brand("samsung", powerOff())), false, 0)
+        val firstEvent = controller.outcomeEvent.value
+        assertEquals(UniversalOutcome.Completed(1), first)
+        assertEquals(1L, firstEvent?.id)
+        assertEquals(first, firstEvent?.outcome)
+
+        val second = controller.transmit(listOf(brand("sony", powerOff())), false, 0)
+        val secondEvent = controller.outcomeEvent.value
+        assertEquals(2L, secondEvent?.id)
+        assertEquals(second, secondEvent?.outcome)
+
+        // Consuming a stale id is a no-op; consuming the latest clears it,
+        // so returning to the screen does not repeat the snackbar.
+        controller.consumeOutcome(firstEvent!!.id)
+        assertEquals(secondEvent, controller.outcomeEvent.value)
+        controller.consumeOutcome(secondEvent!!.id)
+        assertEquals(null, controller.outcomeEvent.value)
+    }
+
+    @Test
+    fun doubleStartDoesNotPublishAnEventForTheRefusedRun() {
+        val sendStarted = CountDownLatch(1)
+        val allowReturn = CountDownLatch(1)
+        val transport = object : TvTransport {
+            val sent = mutableListOf<IrPattern>()
+            override val id: String = "fake"
+            override val displayName: String = "Fake"
+            override fun isAvailable(): Boolean = true
+            override fun send(pattern: IrPattern): Result<Unit> {
+                sent += pattern
+                sendStarted.countDown()
+                allowReturn.await(5, TimeUnit.SECONDS)
+                return Result.success(Unit)
+            }
+        }
+        val controller = UniversalTransmissionController(transport)
+
+        val worker = Thread {
+            controller.transmit(listOf(brand("samsung", powerOff())), false, 0)
+        }
+        worker.start()
+
+        assertTrue(sendStarted.await(5, TimeUnit.SECONDS))
+        assertEquals(
+            UniversalOutcome.AlreadyRunning,
+            controller.transmit(listOf(brand("sony", powerOff())), false, 0),
+        )
+        // The refused run publishes nothing: the event flow stays empty so
+        // no spurious snackbar fires for it (issue #52 semantics).
+        assertEquals(null, controller.outcomeEvent.value)
+
+        allowReturn.countDown()
+        worker.join(5000)
+        assertEquals(UniversalOutcome.Completed(1), controller.outcomeEvent.value?.outcome)
+    }
 }

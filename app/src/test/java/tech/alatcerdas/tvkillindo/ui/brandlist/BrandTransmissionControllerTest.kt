@@ -159,6 +159,52 @@ class BrandTransmissionControllerTest {
         assertEquals(TransmissionOutcome.Sent, controller.transmit(brand))
     }
 
+    @Test
+    fun outcomeEventsArePublishedWithUniqueIdsAndConsumable() {
+        val transport = FakeTransport()
+        val controller = BrandTransmissionController(transport)
+        val b = brand(powerOffPattern(Confidence.IMPORTED))
+
+        assertEquals(TransmissionOutcome.Sent, controller.transmit(b))
+        val firstEvent = controller.outcomeEvent.value
+        assertEquals(1L, firstEvent?.id)
+        assertEquals(TransmissionOutcome.Sent, firstEvent?.outcome)
+
+        assertEquals(TransmissionOutcome.Sent, controller.transmit(b))
+        val secondEvent = controller.outcomeEvent.value
+        assertEquals(2L, secondEvent?.id)
+        assertEquals(TransmissionOutcome.Sent, secondEvent?.outcome)
+
+        // Consuming a stale id is a no-op; consuming the latest clears it,
+        // so returning to the screen does not repeat the snackbar.
+        controller.consumeOutcome(firstEvent!!.id)
+        assertEquals(secondEvent, controller.outcomeEvent.value)
+        controller.consumeOutcome(secondEvent!!.id)
+        assertEquals(null, controller.outcomeEvent.value)
+    }
+
+    @Test
+    fun refusedTapPublishesAlreadyRunningEventAndThenTheSentOutcome() {
+        val transport = BlockingTransport()
+        val controller = BrandTransmissionController(transport)
+        val brand = brand(powerOffPattern(Confidence.IMPORTED))
+
+        val worker = Thread { controller.transmit(brand) }
+        worker.start()
+
+        assertTrue(transport.sendStarted.await(5, TimeUnit.SECONDS))
+        assertEquals(TransmissionOutcome.AlreadyRunning, controller.transmit(brand))
+        assertEquals(TransmissionOutcome.AlreadyRunning, controller.outcomeEvent.value?.outcome)
+        assertEquals(1L, controller.outcomeEvent.value?.id)
+
+        transport.allowReturn.countDown()
+        worker.join(5000)
+
+        // The first run's own outcome replaces the refused tap's event.
+        assertEquals(TransmissionOutcome.Sent, controller.outcomeEvent.value?.outcome)
+        assertEquals(2L, controller.outcomeEvent.value?.id)
+    }
+
     private fun mutePattern(confidence: Confidence) = IrPattern(
         carrierHz = 38000,
         periods = intArrayOf(1, 1, 10, 10),

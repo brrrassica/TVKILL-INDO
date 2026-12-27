@@ -33,6 +33,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -42,6 +44,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import tech.alatcerdas.tvkillindo.R
@@ -49,8 +52,6 @@ import tech.alatcerdas.tvkillindo.domain.Brand
 import tech.alatcerdas.tvkillindo.domain.IrPattern
 import tech.alatcerdas.tvkillindo.transport.TvTransport
 import tech.alatcerdas.tvkillindo.ui.theme.TvkillIndoTheme
-
-private data class PendingTransmissionOutcome(val id: Long, val outcome: TransmissionOutcome)
 
 /**
  * First real Compose screen (M3 slice): a searchable, region-filterable list
@@ -78,13 +79,16 @@ fun BrandListScreen(
     // ConsumerIrManager burst never freezes the UI thread (issue #55).
     val scope = rememberCoroutineScope()
 
-    // Latest outcome is held in state so the resource is resolved via
-    // stringResource() (composition-safe, lint-approved), then shown once
-    // in a LaunchedEffect. A unique id makes consecutive identical outcomes
-    // (e.g. two `Sent` results) re-emit instead of being a state no-op.
-    var pendingOutcome by remember { mutableStateOf<PendingTransmissionOutcome?>(null) }
-    var nextOutcomeId by remember { mutableStateOf(0L) }
-    pendingOutcome?.let { event ->
+    // Outcomes are published by the controller itself, tagged with unique
+    // ids, so a tab switch that cancels this screen's composition scope
+    // mid-send cannot swallow the result (issue #59): on return the event is
+    // still in the flow and the snackbar is shown then. A unique id makes
+    // consecutive identical outcomes (e.g. two `Sent` results) re-emit
+    // instead of being a state no-op.
+    val outcomeEvent by (controller?.outcomeEvent ?: remember {
+        MutableStateFlow<TransmissionOutcomeEvent?>(null)
+    }).collectAsState()
+    outcomeEvent?.let { event ->
         val message = stringResource(event.outcome.messageRes())
         LaunchedEffect(event.id) {
             snackbarHostState.currentSnackbarData?.dismiss()
@@ -95,7 +99,7 @@ fun BrandListScreen(
             if (result == SnackbarResult.ActionPerformed) {
                 // TODO(M5): open a "did it work?" feedback report.
             }
-            if (pendingOutcome?.id == event.id) pendingOutcome = null
+            controller?.consumeOutcome(event.id)
         }
     }
 
@@ -146,28 +150,21 @@ fun BrandListScreen(
                             onBrandClick = { brand ->
                                 // IR bursts block until emitted, so run the
                                 // transmit off the main thread like the
-                                // sibling screens (issue #55).
+                                // sibling screens (issue #55). The outcome is
+                                // published by the controller itself, so it
+                                // still reaches the UI when this scope is
+                                // cancelled by a tab switch mid-send (issue
+                                // #59).
                                 scope.launch {
-                                    val outcome = withContext(Dispatchers.IO) {
-                                        controller?.transmit(brand)
-                                    }
-                                    if (outcome != null) {
-                                        nextOutcomeId += 1
-                                        pendingOutcome = PendingTransmissionOutcome(nextOutcomeId, outcome)
-                                    }
+                                    withContext(Dispatchers.IO) { controller?.transmit(brand) }
                                 }
                             },
                             onMuteClick = { brand ->
                                 // Same off-main-thread dispatch as the power
-                                // tap above (issue #55).
+                                // tap above (issue #55); outcome publication
+                                // as described above (issue #59).
                                 scope.launch {
-                                    val outcome = withContext(Dispatchers.IO) {
-                                        controller?.transmitMute(brand)
-                                    }
-                                    if (outcome != null) {
-                                        nextOutcomeId += 1
-                                        pendingOutcome = PendingTransmissionOutcome(nextOutcomeId, outcome)
-                                    }
+                                    withContext(Dispatchers.IO) { controller?.transmitMute(brand) }
                                 }
                             },
                         )

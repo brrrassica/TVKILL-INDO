@@ -16,7 +16,11 @@
  */
 package tech.alatcerdas.tvkillindo.ui.brandlist
 
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 import tech.alatcerdas.tvkillindo.domain.Brand
 import tech.alatcerdas.tvkillindo.domain.IrPattern
 import tech.alatcerdas.tvkillindo.domain.selectMutePattern
@@ -49,6 +53,14 @@ sealed interface TransmissionOutcome {
 }
 
 /**
+ * A finished-send outcome tagged with a unique id, so the screen can show a
+ * snackbar for every tap — including taps whose composing scope was cancelled
+ * by a tab switch before the result could be delivered (issue #59). The id
+ * makes consecutive identical outcomes re-emit instead of being a no-op.
+ */
+data class TransmissionOutcomeEvent(val id: Long, val outcome: TransmissionOutcome)
+
+/**
  * Pure, testable glue between the Compose brands screen and a [TvTransport]:
  * picks the best pattern of the requested function (power-off normally, mute
  * only when the experimental `show_mute` setting is on) and hands it to the
@@ -61,6 +73,29 @@ class BrandTransmissionController(private val transport: TvTransport) {
     // rapid power/mute taps must not interleave bursts on the IR hardware
     // (issue #58).
     private val running = AtomicBoolean(false)
+
+    private val outcomeCounter = AtomicLong(0L)
+    private val _outcomeEvent = MutableStateFlow<TransmissionOutcomeEvent?>(null)
+
+    /**
+     * Latest finished-send outcome, published from the send itself (not the
+     * caller's coroutine), so a result still reaches the UI when the screen's
+     * composition scope was cancelled mid-send by a tab switch (issue #59).
+     */
+    val outcomeEvent: StateFlow<TransmissionOutcomeEvent?> = _outcomeEvent.asStateFlow()
+
+    /**
+     * Marks the outcome event with [id] as shown, so returning to the screen
+     * does not repeat an already-displayed snackbar. Ignored when a newer
+     * event has replaced it.
+     */
+    fun consumeOutcome(id: Long) {
+        if (_outcomeEvent.value?.id == id) _outcomeEvent.value = null
+    }
+
+    private fun publishOutcome(outcome: TransmissionOutcome) {
+        _outcomeEvent.value = TransmissionOutcomeEvent(outcomeCounter.incrementAndGet(), outcome)
+    }
 
     fun transmit(brand: Brand): TransmissionOutcome =
         transmitPattern(brand, selectPowerOffPattern(brand))
@@ -77,18 +112,28 @@ class BrandTransmissionController(private val transport: TvTransport) {
         pattern: IrPattern?,
     ): TransmissionOutcome {
         // Acquire the gate before any short-circuit so an in-flight burst is
-        // never overlapped, even by a tap on a pattern-less brand.
-        if (!running.compareAndSet(false, true)) return TransmissionOutcome.AlreadyRunning
+        // never overlapped, even by a tap on a pattern-less brand. The
+        // refused tap is published too, so its "already running" feedback
+        // still reaches the screen (issue #58).
+        if (!running.compareAndSet(false, true)) {
+            return TransmissionOutcome.AlreadyRunning.also(::publishOutcome)
+        }
         try {
-            val selected = pattern ?: return TransmissionOutcome.NoPattern
-            if (!transport.isAvailable()) return TransmissionOutcome.TransportUnavailable
-
-            return transport.send(selected).fold(
-                onSuccess = { TransmissionOutcome.Sent },
-                onFailure = { TransmissionOutcome.Error(it.message ?: it.javaClass.simpleName) },
-            )
+            // Published while the gate is still held so no later tap can
+            // interleave a stale event into the outcome flow.
+            return send(pattern).also(::publishOutcome)
         } finally {
             running.set(false)
         }
+    }
+
+    private fun send(pattern: IrPattern?): TransmissionOutcome {
+        val selected = pattern ?: return TransmissionOutcome.NoPattern
+        if (!transport.isAvailable()) return TransmissionOutcome.TransportUnavailable
+
+        return transport.send(selected).fold(
+            onSuccess = { TransmissionOutcome.Sent },
+            onFailure = { TransmissionOutcome.Error(it.message ?: it.javaClass.simpleName) },
+        )
     }
 }

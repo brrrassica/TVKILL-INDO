@@ -222,6 +222,33 @@ class RepetitiveTransmissionControllerTest {
     }
 
     @Test
+    fun outcomeEventsArePublishedWithUniqueIdsAndConsumable() {
+        val transport = FakeTransport()
+        val controller = RepetitiveTransmissionController(transport) { transport.sent.size >= 1 }
+
+        val first = controller.transmit(listOf(brand("samsung", powerOff())), false, 0)
+        val firstEvent = controller.outcomeEvent.value
+        assertEquals(RepetitiveOutcome.Stopped(1), first)
+        assertEquals(1L, firstEvent?.id)
+        assertEquals(first, firstEvent?.outcome)
+
+        val second = controller.transmit(listOf(brand("sony", powerOff())), false, 0)
+        val secondEvent = controller.outcomeEvent.value
+        // The cancel hook is still satisfied, so the second run stops
+        // immediately — but it still publishes its own uniquely-tagged event.
+        assertEquals(RepetitiveOutcome.Stopped(0), second)
+        assertEquals(2L, secondEvent?.id)
+        assertEquals(second, secondEvent?.outcome)
+
+        // Consuming a stale id is a no-op; consuming the latest clears it,
+        // so returning to the screen does not repeat the snackbar.
+        controller.consumeOutcome(firstEvent!!.id)
+        assertEquals(secondEvent, controller.outcomeEvent.value)
+        controller.consumeOutcome(secondEvent!!.id)
+        assertEquals(null, controller.outcomeEvent.value)
+    }
+
+    @Test
     fun unavailableTransportShortCircuits() {
         val transport = FakeTransport(available = false)
         val controller = RepetitiveTransmissionController(transport)
