@@ -29,20 +29,30 @@ import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.core.content.ContextCompat
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Observer
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -119,10 +129,14 @@ class ShellViewModel : ViewModel() {
             brandControllerRef = it
         }
 
-    override fun onCleared() {
-        super.onCleared()
+    fun cancelAllRuns() {
         repetitiveControllerRef?.cancel()
         universalControllerRef?.cancel()
+    }
+
+    override fun onCleared() {
+        super.onCleared()
+        cancelAllRuns()
         // BrandTransmissionController is synchronous (no long-running run),
         // so it needs no cancellation on teardown.
     }
@@ -138,9 +152,20 @@ class ComposeShellActivity : ComponentActivity() {
 
     private val shellViewModel: ShellViewModel by viewModels()
 
+    // Compose-observable snapshot of the POST_NOTIFICATIONS grant state, so
+    // the shell can warn when a run is active but the system-surface stop
+    // control (the service notification) is suppressed (issue #61).
+    private val notificationsDenied = mutableStateOf(false)
+
+    private fun isNotificationsDenied(): Boolean =
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) !=
+                PackageManager.PERMISSION_GRANTED
+
     private val requestNotificationPermission = registerForActivityResult(
         ActivityResultContracts.RequestPermission(),
     ) { granted ->
+        notificationsDenied.value = isNotificationsDenied()
         if (!granted) {
             Toast.makeText(this, R.string.toast_notification_permission_denied, Toast.LENGTH_LONG).show()
         }
@@ -154,9 +179,20 @@ class ComposeShellActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
 
+        notificationsDenied.value = isNotificationsDenied()
+
         val observer = Observer<Void> { }
         TransmitService.subscribeIfRunning.observeForever(observer)
         foregroundObserver = observer
+    }
+
+    override fun onResume() {
+        super.onResume()
+
+        // The permission dialog and the system settings page both resume this
+        // activity when they close, so this is the reliable point to re-check
+        // the grant state (issue #61).
+        notificationsDenied.value = isNotificationsDenied()
     }
 
     override fun onStop() {
@@ -199,6 +235,8 @@ class ComposeShellActivity : ComponentActivity() {
                     brandController = brandController,
                     repetitiveController = shellViewModel.repetitiveController(transport),
                     settingsController = settingsController,
+                    notificationsDenied = notificationsDenied.value,
+                    onStopAllRuns = { shellViewModel.cancelAllRuns() },
                     onSettingsChanged = {
                         shellViewModel.loadSettings(Settings.with(this))
                     },
@@ -248,11 +286,22 @@ fun ComposeShell(
     brandController: BrandTransmissionController,
     repetitiveController: RepetitiveTransmissionController,
     settingsController: SettingsController,
+    notificationsDenied: Boolean,
+    onStopAllRuns: () -> Unit,
     onSettingsChanged: () -> Unit,
 ) {
     val navController = rememberNavController()
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = backStackEntry?.destination?.route
+
+    // While POST_NOTIFICATIONS is denied, a run started in-app has no
+    // system-surface stop control once the app is backgrounded (no service
+    // notification is shown), so keep a persistent in-app banner with a
+    // cancel control visible on every tab while a run is active (issue #61).
+    val universalRunState by universalController.runState.collectAsState()
+    val repetitiveRunState by repetitiveController.runState.collectAsState()
+    val anyRunActive = universalRunState.running || repetitiveRunState.running
+    val showRunBanner = notificationsDenied && anyRunActive
 
     Scaffold(
         bottomBar = {
@@ -281,43 +330,84 @@ fun ComposeShell(
             }
         },
     ) { innerPadding ->
-        NavHost(
-            navController = navController,
-            startDestination = ShellTab.UNIVERSAL.route,
-            modifier = Modifier.padding(innerPadding),
+        Column(modifier = Modifier.padding(innerPadding).fillMaxSize()) {
+            if (showRunBanner) {
+                RunBanner(
+                    message = stringResource(R.string.run_banner_notifications_off),
+                    onStop = onStopAllRuns,
+                )
+            }
+            NavHost(
+                navController = navController,
+                startDestination = ShellTab.UNIVERSAL.route,
+                modifier = Modifier.weight(1f),
+            ) {
+                composable(ShellTab.UNIVERSAL.route) {
+                    UniversalScreen(
+                        brands = brands,
+                        additionalPatternsDefault = additionalPatterns,
+                        delayMillis = delayMillis,
+                        hasIrEmitter = hasIrEmitter,
+                        showMute = showMute,
+                        controller = universalController,
+                    )
+                }
+                composable(ShellTab.BRANDS.route) {
+                    BrandListScreen(
+                        brands = brands,
+                        hasIrEmitter = hasIrEmitter,
+                        showMute = showMute,
+                        controller = brandController,
+                    )
+                }
+                composable(ShellTab.REPETITIVE.route) {
+                    RepetitiveScreen(
+                        brands = brands,
+                        additionalPatternsDefault = additionalPatterns,
+                        delayMillis = delayMillis,
+                        hasIrEmitter = hasIrEmitter,
+                        controller = repetitiveController,
+                    )
+                }
+                composable(ShellTab.SETTINGS.route) {
+                    SettingsScreen(
+                        controller = settingsController,
+                        onChanged = onSettingsChanged,
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Persistent warning shown while a transmission is active and
+ * POST_NOTIFICATIONS is denied: the background stop control is unavailable,
+ * so the user needs an always-visible in-app way to stop the run (issue #61).
+ */
+@Composable
+private fun RunBanner(
+    message: String,
+    onStop: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        color = MaterialTheme.colorScheme.errorContainer,
+        contentColor = MaterialTheme.colorScheme.onErrorContainer,
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            composable(ShellTab.UNIVERSAL.route) {
-                UniversalScreen(
-                    brands = brands,
-                    additionalPatternsDefault = additionalPatterns,
-                    delayMillis = delayMillis,
-                    hasIrEmitter = hasIrEmitter,
-                    showMute = showMute,
-                    controller = universalController,
-                )
-            }
-            composable(ShellTab.BRANDS.route) {
-                BrandListScreen(
-                    brands = brands,
-                    hasIrEmitter = hasIrEmitter,
-                    showMute = showMute,
-                    controller = brandController,
-                )
-            }
-            composable(ShellTab.REPETITIVE.route) {
-                RepetitiveScreen(
-                    brands = brands,
-                    additionalPatternsDefault = additionalPatterns,
-                    delayMillis = delayMillis,
-                    hasIrEmitter = hasIrEmitter,
-                    controller = repetitiveController,
-                )
-            }
-            composable(ShellTab.SETTINGS.route) {
-                SettingsScreen(
-                    controller = settingsController,
-                    onChanged = onSettingsChanged,
-                )
+            Text(
+                text = message,
+                style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.weight(1f),
+            )
+            TextButton(onClick = onStop) {
+                Text(stringResource(R.string.stop))
             }
         }
     }

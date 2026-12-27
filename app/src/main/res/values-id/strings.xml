@@ -12,4 +12,5 @@
     <string name="toast_notification_permission_denied">Notification permission is needed to show the stop button while transmitting in the background.</string>
     <string name="allBrands">Semua Merek</string>
     <string name="brand_list_already_running">Transmisi lain sedang berjalan — tunggu sampai selesai.</string>
+    <string name="run_banner_notifications_off">Notifikasi nonaktif, sehingga transmisi yang berjalan tidak bisa dihentikan dari luar aplikasi saat berada di latar belakang.</string>
 </resources>
