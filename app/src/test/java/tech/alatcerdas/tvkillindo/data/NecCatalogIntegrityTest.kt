@@ -130,6 +130,29 @@ class NecCatalogIntegrityTest {
                     mirror.patterns[index].periods.contentEquals(containerPeriods),
                 )
             }
+            // Mutes must match too (issue #65): the legacy TransmitService
+            // path sends Brand.mute while the Compose path sends the brand's
+            // MUTE entry from LegacyCatalog. Both catalogs must carry the
+            // same primary mute frame byte-for-byte. LegacyCatalog may hold
+            // extra mute variants (coocaa has three; only its first is
+            // mirrored in BrandContainer), so compare the first MUTE entry.
+            val legacyMutes = mirror.patterns.filter { it.function == IrPattern.PatternFunction.MUTE }
+            assertTrue(
+                "Brand ${brand.designation}: LegacyCatalog has no MUTE pattern to mirror BrandContainer's mute",
+                legacyMutes.isNotEmpty(),
+            )
+            // Same embedded-frequency convention as the power arrays above.
+            val rawMutePeriods = brand.mute.rawPattern()
+            val containerMutePeriods = if (rawMutePeriods.size > 3 && rawMutePeriods[0] > 30000) {
+                rawMutePeriods.copyOfRange(1, rawMutePeriods.size)
+            } else {
+                rawMutePeriods
+            }
+            assertTrue(
+                "Brand ${brand.designation} mute diverged between " +
+                        "LegacyCatalog and BrandContainer",
+                legacyMutes.first().periods.contentEquals(containerMutePeriods),
+            )
         }
     }
 

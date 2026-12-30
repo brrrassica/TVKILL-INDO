@@ -150,7 +150,20 @@ class BrandTransmissionControllerTest {
 
     @Test
     fun gateIsReleasedWhenTransportFails() {
-        val transport = FakeTransport(result = Result.failure(IllegalStateException("boom")))
+        // Fails only the first send so the second tap can legitimately go
+        // through: the point is that a failed burst does not leave the gate
+        // held (an always-failing fake could never yield Sent).
+        var sends = 0
+        val transport = object : TvTransport {
+            override val id: String = "fake"
+            override val displayName: String = "Fake"
+            override fun isAvailable(): Boolean = true
+            override fun send(pattern: IrPattern): Result<Unit> {
+                sends += 1
+                return if (sends == 1) Result.failure(IllegalStateException("boom"))
+                else Result.success(Unit)
+            }
+        }
         val controller = BrandTransmissionController(transport)
         val brand = brand(powerOffPattern(Confidence.IMPORTED))
 
